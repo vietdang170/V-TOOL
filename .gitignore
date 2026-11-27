@@ -7,9 +7,4 @@
 obj/
 release/
 build.log
-tests/*.png
-startup-trace.txt
-backup-before-*/
-
-# Copy of the files to upload, made for convenience
-GitHub-upload/
+GitHub-upload*/
