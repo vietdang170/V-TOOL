@@ -1,0 +1,1709 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+
+namespace VietDang.VTool.Wpf
+{
+    internal static class Glyph
+    {
+        internal const string Mouse = "\uE962", Paste = "\uE77F", Settings = "\uE713", List = "\uE8FD", Timer = "\uE916";
+        internal const string Keyboard = "\uE92E", Add = "\uE710", Edit = "\uE70F", Delete = "\uE74D", Copy = "\uE8C8";
+        internal const string Rename = "\uE8AC", Up = "\uE74A", Down = "\uE74B", Info = "\uE946", Play = "\uE768";
+        internal const string Pause = "\uE769", Stop = "\uE71A", Clear = "\uE894", Target = "\uE81D", Checklist = "\uE9D5";
+        internal const string Apps = "\uE71D", App = "\uECAA", OpenFile = "\uE8E5", Flash = "\uE945", Power = "\uE7E8";
+        internal const string Sync = "\uE895", Save = "\uE74E", Folder = "\uE8B7", Repeat = "\uE8EE";
+        internal const string Puzzle = "\uEA86", Word = "\uE8A5", Excel = "\uE8EF", Download = "\uE896";
+        internal const string Heart = "\uEB51", Check = "\uE73E", Search = "\uE721", Close = "\uE711", OpenNew = "\uE8A7";
+        internal const string ChevronDown = "\uE70D", ChevronUp = "\uE70E", ChevronRight = "\uE76C";
+    }
+
+    internal static class Ui
+    {
+        internal static readonly SolidColorBrush WindowBg = Freeze(243, 245, 249);
+        internal static readonly SolidColorBrush Surface = Freeze(255, 255, 255);
+        internal static readonly SolidColorBrush Subtle = Freeze(248, 250, 252);
+        internal static readonly SolidColorBrush Border = Freeze(226, 232, 240);
+        internal static readonly SolidColorBrush Strong = Freeze(203, 213, 225);
+        internal static readonly SolidColorBrush Divider = Freeze(238, 242, 246);
+        internal static readonly SolidColorBrush Text = Freeze(15, 23, 42);
+        internal static readonly SolidColorBrush Body = Freeze(51, 65, 85);
+        internal static readonly SolidColorBrush Muted = Freeze(100, 116, 139);
+        internal static readonly SolidColorBrush Faint = Freeze(148, 163, 184);
+
+        internal static readonly SolidColorBrush Blue = Freeze(37, 99, 235);
+        internal static readonly SolidColorBrush BlueDark = Freeze(29, 78, 216);
+        internal static readonly SolidColorBrush BlueSoft = Freeze(239, 246, 255);
+        internal static readonly SolidColorBrush BlueTint = Freeze(219, 234, 254);
+        internal static readonly SolidColorBrush BlueLine = Freeze(191, 219, 254);
+        internal static readonly SolidColorBrush Navy = Freeze(30, 64, 175);
+
+        internal static readonly SolidColorBrush Green = Freeze(21, 128, 61);
+        internal static readonly SolidColorBrush GreenDark = Freeze(22, 101, 52);
+        internal static readonly SolidColorBrush GreenBright = Freeze(22, 163, 74);
+        internal static readonly SolidColorBrush GreenSoft = Freeze(240, 253, 244);
+        internal static readonly SolidColorBrush GreenLine = Freeze(187, 247, 208);
+
+        internal static readonly SolidColorBrush Red = Freeze(220, 38, 38);
+        internal static readonly SolidColorBrush RedSoft = Freeze(254, 242, 242);
+        internal static readonly SolidColorBrush RedLine = Freeze(254, 202, 202);
+
+        internal static readonly SolidColorBrush Amber = Freeze(180, 83, 9);
+        internal static readonly SolidColorBrush AmberSoft = Freeze(255, 251, 235);
+        internal static readonly SolidColorBrush AmberLine = Freeze(253, 230, 138);
+
+        internal static readonly FontFamily Sans = new FontFamily("Segoe UI");
+        internal static readonly FontFamily Mono = new FontFamily("Consolas");
+        internal static readonly FontFamily IconFont = DetectIconFont();
+
+        internal static readonly DropShadowEffect CardShadow = FreezeShadow(0.055, 8, 2);
+        internal static readonly DropShadowEffect FloatShadow = FreezeShadow(0.08, 16, 4);
+
+        private static ResourceDictionary _resources;
+        internal static ResourceDictionary Resources
+        {
+            get { return _resources ?? (_resources = BuildResources()); }
+        }
+
+        private static SolidColorBrush Freeze(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
+        private static DropShadowEffect FreezeShadow(double opacity, double blur, double depth)
+        {
+            var shadow = new DropShadowEffect
+            {
+                Color = Color.FromRgb(15, 23, 42),
+                Opacity = opacity,
+                BlurRadius = blur,
+                ShadowDepth = depth,
+                Direction = 270
+            };
+            shadow.Freeze();
+            return shadow;
+        }
+
+        private static FontFamily DetectIconFont()
+        {
+            foreach (string name in new[] { "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI Symbol" })
+            {
+                foreach (FontFamily ff in Fonts.SystemFontFamilies)
+                    if (string.Equals(ff.Source, name, StringComparison.OrdinalIgnoreCase))
+                        return new FontFamily(name);
+            }
+            return new FontFamily("Segoe UI Symbol");
+        }
+
+        private static ResourceDictionary BuildResources()
+        {
+            const string xaml = @"
+<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+                    xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
+
+    <!-- Thin Windows 11 Fluent ScrollBar -->
+    <Style TargetType='{x:Type ScrollBar}'>
+        <Setter Property='Stylus.IsFlicksEnabled' Value='False'/>
+        <Setter Property='Background' Value='Transparent'/>
+        <Setter Property='Width' Value='10'/>
+        <Setter Property='MinWidth' Value='10'/>
+        <Setter Property='Template'>
+            <Setter.Value>
+                <ControlTemplate TargetType='{x:Type ScrollBar}'>
+                    <Grid x:Name='Bg' Background='Transparent' SnapsToDevicePixels='True'>
+                        <Track x:Name='PART_Track' IsDirectionReversed='True'>
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command='ScrollBar.PageUpCommand' Opacity='0' Focusable='False'/>
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType='{x:Type Thumb}'>
+                                            <Border x:Name='ThumbBar' Margin='2,1,2,1' CornerRadius='3' Background='#CBD5E1'/>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property='IsMouseOver' Value='True'>
+                                                    <Setter TargetName='ThumbBar' Property='Background' Value='#94A3B8'/>
+                                                    <Setter TargetName='ThumbBar' Property='Margin' Value='1,1,1,1'/>
+                                                    <Setter TargetName='ThumbBar' Property='CornerRadius' Value='4'/>
+                                                </Trigger>
+                                                <Trigger Property='IsDragging' Value='True'>
+                                                    <Setter TargetName='ThumbBar' Property='Background' Value='#64748B'/>
+                                                    <Setter TargetName='ThumbBar' Property='Margin' Value='1,1,1,1'/>
+                                                    <Setter TargetName='ThumbBar' Property='CornerRadius' Value='4'/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command='ScrollBar.PageDownCommand' Opacity='0' Focusable='False'/>
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property='Orientation' Value='Horizontal'>
+                <Setter Property='Width' Value='Auto'/>
+                <Setter Property='MinWidth' Value='0'/>
+                <Setter Property='Height' Value='10'/>
+                <Setter Property='MinHeight' Value='10'/>
+                <Setter Property='Template'>
+                    <Setter.Value>
+                        <ControlTemplate TargetType='{x:Type ScrollBar}'>
+                            <Grid Background='Transparent' SnapsToDevicePixels='True'>
+                                <Track x:Name='PART_Track' IsDirectionReversed='False'>
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton Command='ScrollBar.PageLeftCommand' Opacity='0' Focusable='False'/>
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb>
+                                            <Thumb.Template>
+                                                <ControlTemplate TargetType='{x:Type Thumb}'>
+                                                    <Border x:Name='ThumbBar' Margin='1,2,1,2' CornerRadius='3' Background='#CBD5E1'/>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property='IsMouseOver' Value='True'>
+                                                            <Setter TargetName='ThumbBar' Property='Background' Value='#94A3B8'/>
+                                                            <Setter TargetName='ThumbBar' Property='Margin' Value='1,1,1,1'/>
+                                                            <Setter TargetName='ThumbBar' Property='CornerRadius' Value='4'/>
+                                                        </Trigger>
+                                                        <Trigger Property='IsDragging' Value='True'>
+                                                            <Setter TargetName='ThumbBar' Property='Background' Value='#64748B'/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Thumb.Template>
+                                        </Thumb>
+                                    </Track.Thumb>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton Command='ScrollBar.PageRightCommand' Opacity='0' Focusable='False'/>
+                                    </Track.IncreaseRepeatButton>
+                                </Track>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- GPU-Animated ToggleSwitch (snaps on initial load, GPU-animates on click via FluentToggle) -->
+    <Style x:Key='ToggleSwitch' TargetType='{x:Type CheckBox}'>
+        <Setter Property='Cursor' Value='Hand'/>
+        <Setter Property='VerticalAlignment' Value='Center'/>
+        <Setter Property='FontFamily' Value='Segoe UI'/>
+        <Setter Property='FontSize' Value='12.5'/>
+        <Setter Property='Foreground' Value='#334155'/>
+        <Setter Property='Template'>
+            <Setter.Value>
+                <ControlTemplate TargetType='{x:Type CheckBox}'>
+                    <StackPanel Orientation='Horizontal' VerticalAlignment='Center' Background='Transparent'>
+                        <Border x:Name='PART_Track' Width='40' Height='22' CornerRadius='11' BorderThickness='1' SnapsToDevicePixels='True'>
+                            <Border.Background><SolidColorBrush Color='#CBD5E1'/></Border.Background>
+                            <Border.BorderBrush><SolidColorBrush Color='#CBD5E1'/></Border.BorderBrush>
+                            <Ellipse x:Name='PART_Knob' Width='16' Height='16' Fill='White' HorizontalAlignment='Left' Margin='2,0,0,0'>
+                                <Ellipse.RenderTransform>
+                                    <TranslateTransform x:Name='PART_KnobX' X='0'/>
+                                </Ellipse.RenderTransform>
+                                <Ellipse.Effect>
+                                    <DropShadowEffect Color='#0F172A' Opacity='0.18' BlurRadius='3' ShadowDepth='1' Direction='270'/>
+                                </Ellipse.Effect>
+                            </Ellipse>
+                        </Border>
+                        <ContentPresenter x:Name='Label' Margin='9,0,0,0' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property='Content' Value='{x:Null}'>
+                            <Setter TargetName='Label' Property='Visibility' Value='Collapsed'/>
+                        </Trigger>
+                        <Trigger Property='IsEnabled' Value='False'>
+                            <Setter Property='Opacity' Value='0.5'/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Reusable Fluent Buttons -->
+    <Style x:Key='SecondaryButton' TargetType='{x:Type Button}'>
+        <Setter Property='Background' Value='#FFFFFF'/>
+        <Setter Property='Foreground' Value='#334155'/>
+        <Setter Property='BorderBrush' Value='#E2E8F0'/>
+        <Setter Property='BorderThickness' Value='1'/>
+        <Setter Property='Padding' Value='12,0'/>
+        <Setter Property='Height' Value='32'/>
+        <Setter Property='FontFamily' Value='Segoe UI Semibold'/>
+        <Setter Property='FontSize' Value='12.5'/>
+        <Setter Property='Cursor' Value='Hand'/>
+        <Setter Property='SnapsToDevicePixels' Value='True'/>
+        <Setter Property='Template'>
+            <Setter.Value>
+                <ControlTemplate TargetType='{x:Type Button}'>
+                    <Border x:Name='Bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
+                            BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='7' Padding='{TemplateBinding Padding}'>
+                        <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property='IsMouseOver' Value='True'>
+                            <Setter TargetName='Bd' Property='Background' Value='#F8FAFC'/>
+                            <Setter TargetName='Bd' Property='BorderBrush' Value='#CBD5E1'/>
+                        </Trigger>
+                        <Trigger Property='IsPressed' Value='True'>
+                            <Setter TargetName='Bd' Property='Background' Value='#F1F5F9'/>
+                        </Trigger>
+                        <Trigger Property='IsEnabled' Value='False'>
+                            <Setter TargetName='Bd' Property='Background' Value='#F8FAFC'/>
+                            <Setter TargetName='Bd' Property='BorderBrush' Value='#E2E8F0'/>
+                            <Setter Property='Foreground' Value='#94A3B8'/>
+                            <Setter Property='Cursor' Value='Arrow'/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key='PrimaryButton' TargetType='{x:Type Button}' BasedOn='{StaticResource SecondaryButton}'>
+        <Setter Property='Background' Value='#2563EB'/>
+        <Setter Property='Foreground' Value='White'/>
+        <Setter Property='BorderBrush' Value='#2563EB'/>
+        <Setter Property='Template'>
+            <Setter.Value>
+                <ControlTemplate TargetType='{x:Type Button}'>
+                    <Border x:Name='Bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
+                            BorderThickness='1' CornerRadius='7' Padding='{TemplateBinding Padding}'>
+                        <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property='IsMouseOver' Value='True'>
+                            <Setter TargetName='Bd' Property='Background' Value='#1D4ED8'/>
+                            <Setter TargetName='Bd' Property='BorderBrush' Value='#1D4ED8'/>
+                        </Trigger>
+                        <Trigger Property='IsPressed' Value='True'>
+                            <Setter TargetName='Bd' Property='Background' Value='#1E40AF'/>
+                        </Trigger>
+                        <Trigger Property='IsEnabled' Value='False'>
+                            <Setter TargetName='Bd' Property='Background' Value='#F8FAFC'/>
+                            <Setter TargetName='Bd' Property='BorderBrush' Value='#E2E8F0'/>
+                            <Setter Property='Foreground' Value='#94A3B8'/>
+                            <Setter Property='Cursor' Value='Arrow'/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key='SuccessButton' TargetType='{x:Type Button}' BasedOn='{StaticResource PrimaryButton}'>
+        <Setter Property='Background' Value='#15803D'/>
+        <Setter Property='BorderBrush' Value='#15803D'/>
+        <Setter Property='Template'>
+            <Setter.Value>
+                <ControlTemplate TargetType='{x:Type Button}'>
+                    <Border x:Name='Bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
+                            BorderThickness='1' CornerRadius='7' Padding='{TemplateBinding Padding}'>
+                        <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property='IsMouseOver' Value='True'>
+                            <Setter TargetName='Bd' Property='Background' Value='#166534'/>
+                            <Setter TargetName='Bd' Property='BorderBrush' Value='#166534'/>
+                        </Trigger>
+                        <Trigger Property='IsPressed' Value='True'>
+                            <Setter TargetName='Bd' Property='Background' Value='#14532D'/>
+                        </Trigger>
+                        <Trigger Property='IsEnabled' Value='False'>
+                            <Setter TargetName='Bd' Property='Background' Value='#F8FAFC'/>
+                            <Setter TargetName='Bd' Property='BorderBrush' Value='#E2E8F0'/>
+                            <Setter Property='Foreground' Value='#94A3B8'/>
+                            <Setter Property='Cursor' Value='Arrow'/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key='DangerButton' TargetType='{x:Type Button}' BasedOn='{StaticResource SecondaryButton}'>
+        <Setter Property='Background' Value='#FFFFFF'/>
+        <Setter Property='Foreground' Value='#DC2626'/>
+        <Setter Property='BorderBrush' Value='#FECACA'/>
+        <Setter Property='Template'>
+            <Setter.Value>
+                <ControlTemplate TargetType='{x:Type Button}'>
+                    <Border x:Name='Bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
+                            BorderThickness='1' CornerRadius='7' Padding='{TemplateBinding Padding}'>
+                        <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property='IsMouseOver' Value='True'>
+                            <Setter TargetName='Bd' Property='Background' Value='#FEF2F2'/>
+                            <Setter TargetName='Bd' Property='BorderBrush' Value='#FCA5A5'/>
+                        </Trigger>
+                        <Trigger Property='IsPressed' Value='True'>
+                            <Setter TargetName='Bd' Property='Background' Value='#FEE2E2'/>
+                        </Trigger>
+                        <Trigger Property='IsEnabled' Value='False'>
+                            <Setter TargetName='Bd' Property='Background' Value='#F8FAFC'/>
+                            <Setter TargetName='Bd' Property='BorderBrush' Value='#E2E8F0'/>
+                            <Setter Property='Foreground' Value='#94A3B8'/>
+                            <Setter Property='Cursor' Value='Arrow'/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key='DangerSolidButton' TargetType='{x:Type Button}' BasedOn='{StaticResource PrimaryButton}'>
+        <Setter Property='Background' Value='#DC2626'/>
+        <Setter Property='BorderBrush' Value='#DC2626'/>
+        <Setter Property='Template'>
+            <Setter.Value>
+                <ControlTemplate TargetType='{x:Type Button}'>
+                    <Border x:Name='Bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
+                            BorderThickness='1' CornerRadius='7' Padding='{TemplateBinding Padding}'>
+                        <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property='IsMouseOver' Value='True'>
+                            <Setter TargetName='Bd' Property='Background' Value='#B91C1C'/>
+                            <Setter TargetName='Bd' Property='BorderBrush' Value='#B91C1C'/>
+                        </Trigger>
+                        <Trigger Property='IsPressed' Value='True'>
+                            <Setter TargetName='Bd' Property='Background' Value='#991B1B'/>
+                        </Trigger>
+                        <Trigger Property='IsEnabled' Value='False'>
+                            <Setter TargetName='Bd' Property='Background' Value='#F8FAFC'/>
+                            <Setter TargetName='Bd' Property='BorderBrush' Value='#E2E8F0'/>
+                            <Setter Property='Foreground' Value='#94A3B8'/>
+                            <Setter Property='Cursor' Value='Arrow'/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key='GhostIconButton' TargetType='{x:Type Button}'>
+        <Setter Property='Background' Value='Transparent'/>
+        <Setter Property='Foreground' Value='#64748B'/>
+        <Setter Property='BorderThickness' Value='0'/>
+        <Setter Property='Width' Value='28'/>
+        <Setter Property='Height' Value='28'/>
+        <Setter Property='Cursor' Value='Hand'/>
+        <Setter Property='Template'>
+            <Setter.Value>
+                <ControlTemplate TargetType='{x:Type Button}'>
+                    <Border x:Name='Bd' Background='{TemplateBinding Background}' CornerRadius='6'>
+                        <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property='IsMouseOver' Value='True'>
+                            <Setter TargetName='Bd' Property='Background' Value='#EEF2F6'/>
+                            <Setter Property='Foreground' Value='#0F172A'/>
+                        </Trigger>
+                        <Trigger Property='IsEnabled' Value='False'>
+                            <Setter Property='Opacity' Value='0.35'/>
+                            <Setter Property='Cursor' Value='Arrow'/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Fluent Input TextBox -->
+    <Style x:Key='FluentTextBox' TargetType='{x:Type TextBox}'>
+        <Setter Property='Background' Value='#FFFFFF'/>
+        <Setter Property='Foreground' Value='#0F172A'/>
+        <Setter Property='BorderBrush' Value='#CBD5E1'/>
+        <Setter Property='BorderThickness' Value='1'/>
+        <Setter Property='Padding' Value='10,6'/>
+        <Setter Property='FontFamily' Value='Segoe UI'/>
+        <Setter Property='FontSize' Value='12.5'/>
+        <Setter Property='VerticalContentAlignment' Value='Center'/>
+        <Setter Property='Template'>
+            <Setter.Value>
+                <ControlTemplate TargetType='{x:Type TextBox}'>
+                    <Border x:Name='Bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
+                            BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='7' SnapsToDevicePixels='True'>
+                        <ScrollViewer x:Name='PART_ContentHost' Margin='0' VerticalAlignment='Center'/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property='IsMouseOver' Value='True'>
+                            <Setter TargetName='Bd' Property='BorderBrush' Value='#94A3B8'/>
+                        </Trigger>
+                        <Trigger Property='IsKeyboardFocused' Value='True'>
+                            <Setter TargetName='Bd' Property='BorderBrush' Value='#2563EB'/>
+                            <Setter TargetName='Bd' Property='BorderThickness' Value='1.5'/>
+                        </Trigger>
+                        <Trigger Property='IsEnabled' Value='False'>
+                            <Setter TargetName='Bd' Property='Background' Value='#F8FAFC'/>
+                            <Setter Property='Foreground' Value='#94A3B8'/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Fluent ComboBox -->
+    <Style x:Key='FluentComboBox' TargetType='{x:Type ComboBox}'>
+        <Setter Property='Background' Value='#FFFFFF'/>
+        <Setter Property='Foreground' Value='#0F172A'/>
+        <Setter Property='BorderBrush' Value='#CBD5E1'/>
+        <Setter Property='BorderThickness' Value='1'/>
+        <Setter Property='Height' Value='32'/>
+        <Setter Property='Padding' Value='10,0,28,0'/>
+        <Setter Property='FontFamily' Value='Segoe UI'/>
+        <Setter Property='FontSize' Value='12.5'/>
+        <Setter Property='VerticalContentAlignment' Value='Center'/>
+        <Setter Property='Cursor' Value='Hand'/>
+        <Setter Property='Template'>
+            <Setter.Value>
+                <ControlTemplate TargetType='{x:Type ComboBox}'>
+                    <Grid SnapsToDevicePixels='True'>
+                        <ToggleButton x:Name='ToggleButton' Focusable='False' IsChecked='{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}' ClickMode='Press'>
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType='{x:Type ToggleButton}'>
+                                    <Border x:Name='Bd' Background='#FFFFFF' BorderBrush='#CBD5E1' BorderThickness='1' CornerRadius='7'>
+                                        <Grid>
+                                            <Path Data='M 0 0 L 4 4 L 8 0' Stroke='#64748B' StrokeThickness='1.5' StrokeStartLineCap='Round' StrokeEndLineCap='Round'
+                                                  HorizontalAlignment='Right' VerticalAlignment='Center' Margin='0,0,10,0'/>
+                                        </Grid>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property='IsMouseOver' Value='True'>
+                                            <Setter TargetName='Bd' Property='BorderBrush' Value='#94A3B8'/>
+                                            <Setter TargetName='Bd' Property='Background' Value='#F8FAFC'/>
+                                        </Trigger>
+                                        <Trigger Property='IsChecked' Value='True'>
+                                            <Setter TargetName='Bd' Property='BorderBrush' Value='#2563EB'/>
+                                        </Trigger>
+                                        <Trigger Property='IsEnabled' Value='False'>
+                                            <Setter TargetName='Bd' Property='Background' Value='#F8FAFC'/>
+                                            <Setter TargetName='Bd' Property='BorderBrush' Value='#E2E8F0'/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <ContentPresenter IsHitTestVisible='False' Content='{TemplateBinding SelectionBoxItem}'
+                                          ContentTemplate='{TemplateBinding SelectionBoxItemTemplate}'
+                                          Margin='{TemplateBinding Padding}' VerticalAlignment='Center' HorizontalAlignment='Left'/>
+                        <Popup x:Name='Popup' Placement='Bottom' IsOpen='{TemplateBinding IsDropDownOpen}' AllowsTransparency='True' Focusable='False' PopupAnimation='Fade'>
+                            <Border Margin='0,4,0,0' MinWidth='{TemplateBinding ActualWidth}' MaxHeight='{TemplateBinding MaxDropDownHeight}'
+                                    Background='White' BorderBrush='#CBD5E1' BorderThickness='1' CornerRadius='8' Padding='4'>
+                                <Border.Effect>
+                                    <DropShadowEffect Color='#0F172A' Opacity='0.12' BlurRadius='12' ShadowDepth='3' Direction='270'/>
+                                </Border.Effect>
+                                <ScrollViewer VerticalScrollBarVisibility='Auto'>
+                                    <StackPanel IsItemsHost='True'/>
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Setter Property='ItemContainerStyle'>
+            <Setter.Value>
+                <Style TargetType='{x:Type ComboBoxItem}'>
+                    <Setter Property='Padding' Value='8,6'/>
+                    <Setter Property='Cursor' Value='Hand'/>
+                    <Setter Property='Template'>
+                        <Setter.Value>
+                            <ControlTemplate TargetType='{x:Type ComboBoxItem}'>
+                                <Border x:Name='Bd' Background='Transparent' CornerRadius='5' Padding='{TemplateBinding Padding}'>
+                                    <ContentPresenter/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property='IsHighlighted' Value='True'>
+                                        <Setter TargetName='Bd' Property='Background' Value='#EFF6FF'/>
+                                        <Setter Property='Foreground' Value='#1E40AF'/>
+                                    </Trigger>
+                                    <Trigger Property='IsSelected' Value='True'>
+                                        <Setter TargetName='Bd' Property='Background' Value='#DBEAFE'/>
+                                        <Setter Property='Foreground' Value='#1E40AF'/>
+                                        <Setter Property='FontWeight' Value='SemiBold'/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>";
+            return (ResourceDictionary)XamlReader.Parse(xaml);
+        }
+
+        internal static TextBlock Icon(string glyph, double size = 14, Brush foreground = null)
+        {
+            return new TextBlock
+            {
+                Text = glyph,
+                FontFamily = IconFont,
+                FontSize = size,
+                Foreground = foreground ?? Body,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+        }
+
+        internal static Button MakeButton(string text, string glyph, string styleKey, double height = 32, double minWidth = 0)
+        {
+            var btn = new Button
+            {
+                Style = (Style)Resources[styleKey],
+                Height = height,
+                MinWidth = minWidth
+            };
+            SetButtonContent(btn, text, glyph);
+            return btn;
+        }
+
+        internal static void SetButtonContent(Button btn, string text, string glyph, UIElement customIcon = null)
+        {
+            if (customIcon == null && string.IsNullOrEmpty(glyph))
+            {
+                btn.Content = text;
+                return;
+            }
+            if (string.IsNullOrEmpty(text))
+            {
+                btn.Padding = new Thickness(0);
+                btn.Width = btn.Height + 2;
+                btn.Content = customIcon ?? (UIElement)new TextBlock
+                {
+                    Text = glyph,
+                    FontFamily = IconFont,
+                    FontSize = 13,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                };
+                return;
+            }
+            var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (customIcon != null)
+            {
+                FrameworkElement fe = customIcon as FrameworkElement;
+                if (fe != null) fe.Margin = new Thickness(0, 0, 7, 0);
+                stack.Children.Add(customIcon);
+            }
+            else if (!string.IsNullOrEmpty(glyph))
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = glyph,
+                    FontFamily = IconFont,
+                    FontSize = 13,
+                    Margin = new Thickness(0, 0, 7, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            stack.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+            btn.Content = stack;
+        }
+
+        internal static Border MakeCard(UIElement content = null, Thickness? padding = null, Thickness? margin = null)
+        {
+            return new Border
+            {
+                Background = Surface,
+                BorderBrush = Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = padding ?? new Thickness(14, 12, 14, 12),
+                Margin = margin ?? new Thickness(0),
+                Effect = CardShadow,
+                Child = content
+            };
+        }
+
+        internal static Border MakeTitledCard(string glyph, string title, UIElement body, UIElement badge = null, UIElement headerRight = null, ImageSource titleImage = null, Thickness? bodyPadding = null, Thickness? margin = null)
+        {
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            var header = new DockPanel { Margin = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+            if (headerRight != null)
+            {
+                DockPanel.SetDock(headerRight, Dock.Right);
+                header.Children.Add(headerRight);
+            }
+
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (titleImage != null)
+            {
+                var img = new Image { Source = titleImage, Width = 20, Height = 20, Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                left.Children.Add(img);
+            }
+            else if (!string.IsNullOrEmpty(glyph))
+            {
+                var ic = Icon(glyph, 14, Body);
+                ic.Margin = new Thickness(0, 0, 9, 0);
+                left.Children.Add(ic);
+            }
+            left.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontFamily = Sans,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 13.5,
+                Foreground = Text,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            if (badge != null)
+            {
+                FrameworkElement bfe = badge as FrameworkElement;
+                if (bfe != null) bfe.Margin = new Thickness(10, 0, 0, 0);
+                left.Children.Add(badge);
+            }
+            header.Children.Add(left);
+            Grid.SetRow(header, 0);
+            grid.Children.Add(header);
+
+            var line = new Border { Background = Divider, Height = 1 };
+            Grid.SetRow(line, 1);
+            grid.Children.Add(line);
+
+            var bodyHost = new Border { Padding = bodyPadding ?? new Thickness(14, 12, 14, 12), Child = body };
+            Grid.SetRow(bodyHost, 2);
+            grid.Children.Add(bodyHost);
+
+            return MakeCard(grid, new Thickness(0), margin);
+        }
+
+        internal static Border MakePageHeader(string glyph, string title, string subtitle, UIElement rightContent = null, UIElement customIcon = null)
+        {
+            var dock = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+            if (rightContent != null)
+            {
+                DockPanel.SetDock(rightContent, Dock.Right);
+                dock.Children.Add(rightContent);
+            }
+
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var tile = new Border
+            {
+                Width = 40,
+                Height = 40,
+                CornerRadius = new CornerRadius(9),
+                Background = BlueSoft,
+                Margin = new Thickness(0, 0, 12, 0),
+                Child = customIcon ?? (UIElement)Icon(glyph, 18, Blue)
+            };
+            left.Children.Add(tile);
+
+            var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            titles.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontFamily = Sans,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 17,
+                Foreground = Text
+            });
+            if (!string.IsNullOrEmpty(subtitle))
+            {
+                titles.Children.Add(new TextBlock
+                {
+                    Text = subtitle,
+                    FontFamily = Sans,
+                    FontSize = 11.5,
+                    Foreground = Muted,
+                    Margin = new Thickness(0, 1, 0, 0)
+                });
+            }
+            left.Children.Add(titles);
+            dock.Children.Add(left);
+
+            return MakeCard(dock, new Thickness(12, 10, 14, 10), new Thickness(0, 0, 0, 10));
+        }
+
+        internal static Border MakePill(string text, SolidColorBrush bg, SolidColorBrush border, SolidColorBrush fg, bool dot = false, bool mono = false)
+        {
+            var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (dot)
+            {
+                stack.Children.Add(new Ellipse
+                {
+                    Width = 7,
+                    Height = 7,
+                    Fill = fg,
+                    Margin = new Thickness(0, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            stack.Children.Add(new TextBlock
+            {
+                Text = text,
+                FontFamily = mono ? Mono : Sans,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 11,
+                Foreground = fg,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            return new Border
+            {
+                Background = bg ?? Brushes.Transparent,
+                BorderBrush = border ?? Brushes.Transparent,
+                BorderThickness = border == null ? new Thickness(0) : new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = bg == null ? new Thickness(2, 2, 2, 2) : new Thickness(9, 3, 9, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = stack
+            };
+        }
+
+        internal static void UpdatePill(Border pill, string text, SolidColorBrush bg, SolidColorBrush border, SolidColorBrush fg)
+        {
+            pill.Background = bg ?? Brushes.Transparent;
+            pill.BorderBrush = border ?? Brushes.Transparent;
+            pill.BorderThickness = border == null ? new Thickness(0) : new Thickness(1);
+            var stack = (StackPanel)pill.Child;
+            foreach (UIElement el in stack.Children)
+            {
+                Ellipse e = el as Ellipse;
+                if (e != null) e.Fill = fg;
+                else
+                {
+                    TextBlock tb = el as TextBlock;
+                    if (tb != null) { tb.Text = text; tb.Foreground = fg; }
+                }
+            }
+        }
+
+        internal static Border MakeInfoNote(string text)
+        {
+            var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var ic = Icon(Glyph.Info, 13, Blue);
+            ic.Margin = new Thickness(0, 0, 8, 0);
+            stack.Children.Add(ic);
+            stack.Children.Add(new TextBlock
+            {
+                Text = text,
+                FontSize = 11.5,
+                Foreground = Body,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            return new Border
+            {
+                Background = Subtle,
+                BorderBrush = Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(10, 6, 10, 6),
+                Child = stack
+            };
+        }
+
+        internal static Viewbox MakeDriveLogo(double size = 20)
+        {
+            var canvas = new Canvas { Width = 24, Height = 24 };
+            Action<string, Color> poly = (pts, c) =>
+            {
+                var p = new Polygon { Fill = new SolidColorBrush(c), Points = PointCollection.Parse(pts) };
+                canvas.Children.Add(p);
+            };
+            poly("8.5,2.5 15.5,2.5 22.8,15.2 15.8,15.2", Color.FromRgb(251, 188, 4));
+            poly("8.5,2.5 12,8.6 4.7,21.3 1.2,15.2", Color.FromRgb(15, 157, 88));
+            poly("8.2,15.2 22.8,15.2 19.3,21.3 4.7,21.3", Color.FromRgb(66, 133, 244));
+            return new Viewbox { Width = size, Height = size, Child = canvas, Stretch = Stretch.Uniform };
+        }
+
+        private static BitmapImage _officeImage;
+        internal static Image MakeOfficeLogo(double size = 20)
+        {
+            if (_officeImage == null)
+            {
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("VTool.OfficeSidebar.png"))
+                {
+                    if (s != null)
+                    {
+                        var bmp = new BitmapImage();
+                        bmp.BeginInit();
+                        bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.StreamSource = s;
+                        bmp.EndInit();
+                        bmp.Freeze();
+                        _officeImage = bmp;
+                    }
+                }
+            }
+            var img = new Image { Source = _officeImage, Width = size, Height = size };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            return img;
+        }
+
+        internal static BitmapImage LoadResourceBitmap(string resourceName)
+        {
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
+            {
+                if (s == null) return null;
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.StreamSource = s;
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
+            }
+        }
+
+        internal static ImageSource FromDrawingIcon(System.Drawing.Icon icon)
+        {
+            if (icon == null) return null;
+            using (icon)
+            {
+                var src = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                src.Freeze();
+                return src;
+            }
+        }
+
+        private static BitmapImage _appIcon;
+        internal static BitmapImage AppIcon
+        {
+            get { return _appIcon ?? (_appIcon = LoadResourceBitmap("VTool.AppIcon.png")); }
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr CreateIconFromResourceEx(byte[] pbIconBits, uint cbIconBits, bool fIcon, uint dwVersion, int cxDesired, int cyDesired, uint uFlags);
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int nIndex);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        private const int WM_SETICON = 0x0080;
+        private const int SM_CXICON = 11;
+        private const int SM_CXSMICON = 49;
+
+        internal static int SmallIconSize { get { return Math.Max(16, GetSystemMetrics(SM_CXSMICON)); } }
+        internal static int BigIconSize { get { return Math.Max(32, GetSystemMetrics(SM_CXICON)); } }
+
+        private static readonly System.Collections.Generic.Dictionary<int, System.Drawing.Icon> _winIcons =
+            new System.Collections.Generic.Dictionary<int, System.Drawing.Icon>();
+
+        private static System.Drawing.Icon GetCachedWindowIcon(bool active, int size)
+        {
+            int key = (active ? 10000 : 0) + size;
+            System.Drawing.Icon icon;
+            if (!_winIcons.TryGetValue(key, out icon))
+            {
+                icon = CreateAppTrayIcon(active, size);
+                _winIcons[key] = icon;
+            }
+            return icon;
+        }
+
+        // Applies crisp DPI-exact native PNG-backed HICONs for title bar (ICON_SMALL) and taskbar (ICON_BIG).
+        internal static void ApplyWindowIcon(Window win, bool active = true)
+        {
+            if (win == null) return;
+            IntPtr hwnd = new WindowInteropHelper(win).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                int smallSz = SmallIconSize;
+                int bigSz = BigIconSize;
+                try
+                {
+                    uint dpi = GetDpiForWindow(hwnd);
+                    if (dpi >= 96)
+                    {
+                        smallSz = Math.Max(16, (int)Math.Round(16.0 * dpi / 96.0));
+                        bigSz = Math.Max(32, (int)Math.Round(32.0 * dpi / 96.0));
+                    }
+                }
+                catch { }
+                SendMessage(hwnd, WM_SETICON, IntPtr.Zero, GetCachedWindowIcon(active, smallSz).Handle);
+                SendMessage(hwnd, WM_SETICON, new IntPtr(1), GetCachedWindowIcon(active, bigSz).Handle);
+            }
+            else
+            {
+                bool capturedActive = active;
+                EventHandler handler = null;
+                handler = (s, e) =>
+                {
+                    win.SourceInitialized -= handler;
+                    ApplyWindowIcon(win, capturedActive);
+                };
+                win.SourceInitialized += handler;
+            }
+        }
+
+        // Renders the embedded AppIcon.png as a crisp PNG-backed 32-bit ARGB System.Drawing.Icon for tray, titlebar & taskbar.
+        internal static System.Drawing.Icon CreateAppTrayIcon(bool active, int size)
+        {
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("VTool.AppIcon.png"))
+            using (var src = new System.Drawing.Bitmap(s))
+            using (var bmp = new System.Drawing.Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (var g = System.Drawing.Graphics.FromImage(bmp))
+                using (var attrs = new System.Drawing.Imaging.ImageAttributes())
+                {
+                    g.Clear(System.Drawing.Color.Transparent);
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                    g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
+                    attrs.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
+                    if (!active)
+                    {
+                        var matrix = new System.Drawing.Imaging.ColorMatrix(new float[][]
+                        {
+                            new float[] { 0.35f, 0.35f, 0.35f, 0, 0 },
+                            new float[] { 0.55f, 0.55f, 0.55f, 0, 0 },
+                            new float[] { 0.10f, 0.10f, 0.10f, 0, 0 },
+                            new float[] { 0,     0,     0,     1, 0 },
+                            new float[] { 0.18f, 0.21f, 0.25f, 0, 1 }
+                        });
+                        attrs.SetColorMatrix(matrix);
+                    }
+                    g.DrawImage(src, new System.Drawing.Rectangle(0, 0, size, size), 0, 0, src.Width, src.Height, System.Drawing.GraphicsUnit.Pixel, attrs);
+                }
+                IntPtr hIcon = IntPtr.Zero;
+                using (var ms = new MemoryStream())
+                {
+                    bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                    byte[] png = ms.ToArray();
+                    hIcon = CreateIconFromResourceEx(png, (uint)png.Length, true, 0x00030000, size, size, 0);
+                }
+                if (hIcon == IntPtr.Zero) hIcon = bmp.GetHicon();
+                var icon = (System.Drawing.Icon)System.Drawing.Icon.FromHandle(hIcon).Clone();
+                DestroyIcon(hIcon);
+                return icon;
+            }
+        }
+
+        // Vector mouse icon that highlights either the left or right mouse button.
+        internal static Viewbox MakeMouseButtonIcon(bool rightButton, double size = 15)
+        {
+            var canvas = new Canvas { Width = 16, Height = 18 };
+            // Highlighted left or right half of the upper button region
+            var fillPath = new System.Windows.Shapes.Path
+            {
+                Fill = Blue,
+                Data = Geometry.Parse(rightButton
+                    ? "M 8,1.5 L 9.5,1.5 C 12.3,1.5 14,3.2 14,6 L 14,8.5 L 8,8.5 Z"
+                    : "M 8,1.5 L 6.5,1.5 C 3.7,1.5 2,3.2 2,6 L 2,8.5 L 8,8.5 Z")
+            };
+            canvas.Children.Add(fillPath);
+
+            // Outer mouse body
+            var body = new Rectangle
+            {
+                Width = 12,
+                Height = 15,
+                RadiusX = 5.5,
+                RadiusY = 5.5,
+                Stroke = Body,
+                StrokeThickness = 1.25,
+                Fill = Brushes.Transparent
+            };
+            Canvas.SetLeft(body, 2);
+            Canvas.SetTop(body, 1.5);
+            canvas.Children.Add(body);
+
+            // Horizontal separator below buttons + vertical divider between left and right buttons
+            canvas.Children.Add(new Line { X1 = 2.2, Y1 = 8.5, X2 = 13.8, Y2 = 8.5, Stroke = Body, StrokeThickness = 1.1 });
+            canvas.Children.Add(new Line { X1 = 8, Y1 = 1.6, X2 = 8, Y2 = 8.5, Stroke = Body, StrokeThickness = 1.1 });
+
+            return new Viewbox { Width = size, Height = size, Child = canvas, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center };
+        }
+
+        // Lucian UX/UI Prompt #436 animated delete confirmation dialog (GPU 60-144fps).
+        internal static bool ConfirmDelete(Window owner, string heading, string message, string confirmText = "Xóa", string cancelText = "Hủy")
+        {
+            var dlg = new DeleteConfirmDialog(owner, heading, message, confirmText, cancelText);
+            return dlg.ShowDialog() == true;
+        }
+
+        // Unified WPF Fluent confirmation dialog (replaces native Win32 MessageBox).
+        internal static bool Confirm(Window owner, string message, string title, bool danger = false, string yesText = "Có", string noText = "Không")
+        {
+            var dlg = CreateDialogWindow(owner, title, 400);
+            var root = new StackPanel { Margin = new Thickness(18, 16, 18, 16) };
+            root.Children.Add(MakeDialogBody(message, danger ? "\uE7BA" : "\uE9CE", danger ? AmberSoft : BlueSoft, danger ? Amber : Blue));
+
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
+            var noBtn = MakeButton(noText, null, "SecondaryButton", 34, 86);
+            noBtn.IsCancel = true;
+            noBtn.Margin = new Thickness(0, 0, 8, 0);
+            var yesBtn = MakeButton(yesText, null, danger ? "DangerButton" : "PrimaryButton", 34, 86);
+            yesBtn.IsDefault = !danger;
+            yesBtn.Click += (s, e) => dlg.DialogResult = true;
+            btns.Children.Add(noBtn);
+            btns.Children.Add(yesBtn);
+            root.Children.Add(btns);
+            dlg.Content = root;
+            return dlg.ShowDialog() == true;
+        }
+
+        // Unified WPF Fluent alert dialog (info / warning / error).
+        internal static void Alert(Window owner, string message, string title, string kind = "info")
+        {
+            string glyph = kind == "error" ? "\uEA39" : kind == "warning" ? "\uE7BA" : Glyph.Info;
+            SolidColorBrush bg = kind == "error" ? RedSoft : kind == "warning" ? AmberSoft : BlueSoft;
+            SolidColorBrush fg = kind == "error" ? Red : kind == "warning" ? Amber : Blue;
+
+            var dlg = CreateDialogWindow(owner, title, 420);
+            var root = new StackPanel { Margin = new Thickness(18, 16, 18, 16) };
+            var scroll = new ScrollViewer
+            {
+                MaxHeight = 380,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = MakeDialogBody(message, glyph, bg, fg)
+            };
+            root.Children.Add(scroll);
+
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
+            var okBtn = MakeButton("Đóng", null, "PrimaryButton", 34, 86);
+            okBtn.IsDefault = true;
+            okBtn.IsCancel = true;
+            btns.Children.Add(okBtn);
+            root.Children.Add(btns);
+            dlg.Content = root;
+            dlg.ShowDialog();
+        }
+
+        // Shown when automatic update cannot overwrite or start the new exe, with a direct link to GitHub Releases.
+        internal static void ShowManualUpdateDialog(Window owner, string version, string reason)
+        {
+            string message = "Không thể tự động cập nhật lên phiên bản " + version + ".\n\n"
+                + "Lý do: " + reason + "\n\n"
+                + "Vui lòng tải file " + Updates.ExeName + " mới từ GitHub và chép đè lên file hiện tại để cập nhật thủ công.";
+            var dlg = CreateDialogWindow(owner, "Cập nhật thủ công " + Program.AppName, 450);
+            dlg.Topmost = owner == null || !owner.IsVisible;
+            var root = new StackPanel { Margin = new Thickness(18, 16, 18, 16) };
+            var scroll = new ScrollViewer
+            {
+                MaxHeight = 360,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = MakeDialogBody(message, "\uE7BA", AmberSoft, Amber)
+            };
+            root.Children.Add(scroll);
+
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
+            var closeBtn = MakeButton("Đóng", null, "SecondaryButton", 34, 86);
+            closeBtn.IsCancel = true;
+            closeBtn.Margin = new Thickness(0, 0, 8, 0);
+            var openBtn = MakeButton("Mở trang tải về", Glyph.OpenNew, "PrimaryButton", 34);
+            openBtn.IsDefault = true;
+            openBtn.Click += (s, e) =>
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Updates.ReleasesUrl) { UseShellExecute = true }); }
+                catch { }
+                dlg.Close();
+            };
+            btns.Children.Add(closeBtn);
+            btns.Children.Add(openBtn);
+            root.Children.Add(btns);
+            dlg.Content = root;
+            dlg.ShowDialog();
+        }
+
+        internal static Window CreateDialogWindow(Window owner, string title, double width)
+        {
+            var dlg = new Window
+            {
+                Title = title,
+                Width = width,
+                SizeToContent = SizeToContent.Height,
+                ResizeMode = ResizeMode.NoResize,
+                ShowInTaskbar = false,
+                Background = WindowBg,
+                FontFamily = Sans,
+                FontSize = 12.5,
+                UseLayoutRounding = true
+            };
+            ApplyWindowIcon(dlg, true);
+            if (owner != null && owner.IsVisible)
+            {
+                dlg.Owner = owner;
+                dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            else dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            return dlg;
+        }
+
+        private static Grid MakeDialogBody(string message, string glyph, SolidColorBrush bg, SolidColorBrush fg)
+        {
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var tile = new Border
+            {
+                Width = 30,
+                Height = 30,
+                Background = Brushes.Transparent,
+                Margin = new Thickness(0, 0, 12, 0),
+                VerticalAlignment = VerticalAlignment.Top,
+                Child = Icon(glyph, 22, fg)
+            };
+            Grid.SetColumn(tile, 0);
+            grid.Children.Add(tile);
+
+            var tb = new TextBlock
+            {
+                Text = message,
+                FontSize = 13,
+                Foreground = Text,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(tb, 1);
+            grid.Children.Add(tb);
+            return grid;
+        }
+    }
+
+    // Compact Fluent numeric input with inline Up/Down spinner buttons.
+    internal sealed class FluentSpinner : Border
+    {
+        private readonly TextBox _box;
+        private readonly RepeatButton _up, _down;
+        private int _min = 1, _max = 1000000, _value = 1;
+        private bool _updating;
+
+        internal event Action ValueChanged;
+        internal int Minimum { get { return _min; } set { _min = value; Clamp(); } }
+        internal int Maximum { get { return _max; } set { _max = value; Clamp(); } }
+        internal int Value
+        {
+            get { return _value; }
+            set
+            {
+                int clamped = Math.Max(_min, Math.Min(_max, value));
+                bool changed = clamped != _value;
+                _value = clamped;
+                _updating = true;
+                _box.Text = _value.ToString(CultureInfo.InvariantCulture);
+                _updating = false;
+                if (changed && ValueChanged != null) ValueChanged();
+            }
+        }
+
+        internal FluentSpinner(double width = 92, double height = 28)
+        {
+            Width = width;
+            Height = height;
+            Background = Ui.Surface;
+            BorderBrush = Ui.Strong;
+            BorderThickness = new Thickness(1);
+            CornerRadius = new CornerRadius(6);
+            SnapsToDevicePixels = true;
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+
+            _box = new TextBox
+            {
+                BorderThickness = new Thickness(0),
+                Background = Brushes.Transparent,
+                FontFamily = Ui.Mono,
+                FontSize = 12.5,
+                Foreground = Ui.Text,
+                TextAlignment = TextAlignment.Right,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(6, 0, 4, 0),
+                Text = "1"
+            };
+            _box.GotKeyboardFocus += (s, e) => { BorderBrush = Ui.Blue; };
+            _box.LostKeyboardFocus += (s, e) => { BorderBrush = Ui.Strong; CommitText(); };
+            _box.PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Up) { Value = _value + 1; e.Handled = true; }
+                else if (e.Key == Key.Down) { Value = _value - 1; e.Handled = true; }
+                else if (e.Key == Key.Enter) { CommitText(); }
+            };
+            _box.TextChanged += (s, e) =>
+            {
+                if (_updating) return;
+                int v;
+                if (int.TryParse(_box.Text.Trim(), out v) && v >= _min && v <= _max && v != _value)
+                {
+                    _value = v;
+                    if (ValueChanged != null) ValueChanged();
+                }
+            };
+            Grid.SetColumn(_box, 0);
+            grid.Children.Add(_box);
+
+            var spinGrid = new Grid();
+            spinGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            spinGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            _up = MakeSpinButton("\uE70E", new CornerRadius(0, 5, 0, 0));
+            _down = MakeSpinButton("\uE70D", new CornerRadius(0, 0, 5, 0));
+            _up.Click += (s, e) => Value = _value + 1;
+            _down.Click += (s, e) => Value = _value - 1;
+            Grid.SetRow(_up, 0);
+            Grid.SetRow(_down, 1);
+            spinGrid.Children.Add(_up);
+            spinGrid.Children.Add(_down);
+
+            var spinBorder = new Border { BorderBrush = Ui.Divider, BorderThickness = new Thickness(1, 0, 0, 0), Child = spinGrid };
+            Grid.SetColumn(spinBorder, 1);
+            grid.Children.Add(spinBorder);
+
+            MouseWheel += (s, e) =>
+            {
+                if (!IsEnabled) return;
+                Value = _value + (e.Delta > 0 ? 1 : -1);
+                e.Handled = true;
+            };
+            IsEnabledChanged += (s, e) =>
+            {
+                Background = IsEnabled ? Ui.Surface : Ui.Subtle;
+                _box.Foreground = IsEnabled ? Ui.Text : Ui.Faint;
+                Opacity = IsEnabled ? 1.0 : 0.72;
+            };
+
+            Child = grid;
+        }
+
+        private static RepeatButton MakeSpinButton(string glyph, CornerRadius radius)
+        {
+            var btn = new RepeatButton
+            {
+                Delay = 350,
+                Interval = 50,
+                Focusable = false,
+                Cursor = Cursors.Hand,
+                Content = Ui.Icon(glyph, 7.5, Ui.Muted)
+            };
+            var tpl = new ControlTemplate(typeof(RepeatButton));
+            var bd = new FrameworkElementFactory(typeof(Border));
+            bd.Name = "Bd";
+            bd.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            bd.SetValue(Border.CornerRadiusProperty, radius);
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
+            tpl.VisualTree = bd;
+            var hov = new Trigger { Property = IsMouseOverProperty, Value = true };
+            hov.Setters.Add(new Setter(Border.BackgroundProperty, Ui.Divider, "Bd"));
+            tpl.Triggers.Add(hov);
+            btn.Template = tpl;
+            return btn;
+        }
+
+        private void CommitText()
+        {
+            int v;
+            Value = int.TryParse(_box.Text.Trim(), out v) ? v : _value;
+        }
+
+        private void Clamp() { Value = _value; }
+    }
+
+    // Lucian UX/UI Prompt #436: Animated trash-can delete confirmation dialog in pure GPU-accelerated WPF.
+    internal sealed class DeleteConfirmDialog : Window
+    {
+        private static readonly SolidColorBrush DangerRed = FreezeColor(217, 48, 74);
+        private static readonly SolidColorBrush DangerRedHover = FreezeColor(194, 37, 62);
+        private static readonly SolidColorBrush DangerTint = FreezeColor(253, 236, 239);
+        private static readonly SolidColorBrush InkDark = FreezeColor(22, 21, 27);
+        private static readonly SolidColorBrush InkMuted = FreezeColor(87, 83, 95);
+        private static readonly SolidColorBrush LineBorder = FreezeColor(216, 214, 222);
+
+        private readonly Border _card;
+        private readonly TranslateTransform _cardY = new TranslateTransform(0, 14);
+        private readonly ScaleTransform _cardScale = new ScaleTransform(0.92, 0.92);
+        private readonly Border _iconTile;
+        private readonly TranslateTransform _tileY = new TranslateTransform(0, 0);
+        private readonly RotateTransform _lidRot = new RotateTransform(0, 6, 9.5);
+        private readonly TranslateTransform _docY = new TranslateTransform(0, -14);
+        private readonly RotateTransform _docRot = new RotateTransform(-8, 16, 4);
+        private readonly Canvas _docGroup;
+        private readonly ScaleTransform _bodyScale = new ScaleTransform(1, 1, 16, 27);
+        private readonly Button _cancelBtn, _deleteBtn;
+        private bool _busy;
+
+        private static SolidColorBrush FreezeColor(byte r, byte g, byte b)
+        {
+            var br = new SolidColorBrush(Color.FromRgb(r, g, b));
+            br.Freeze();
+            return br;
+        }
+
+        internal DeleteConfirmDialog(Window owner, string heading, string message, string confirmText, string cancelText)
+        {
+            Title = heading;
+            Icon = Ui.AppIcon;
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            SizeToContent = SizeToContent.WidthAndHeight;
+            UseLayoutRounding = true;
+            FontFamily = Ui.Sans;
+
+            if (owner != null && owner.IsVisible)
+            {
+                Owner = owner;
+                WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            else WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+            // Animated SVG trash icon (exact geometry from Lucian #436, viewBox 0 0 32 32).
+            var svgCanvas = new Canvas { Width = 32, Height = 32, ClipToBounds = false };
+
+            // Clipped document dropping into bin
+            var docClipHost = new Canvas { Width = 32, Height = 32, Clip = new RectangleGeometry(new Rect(-10, -30, 52, 40.5)) };
+            _docGroup = new Canvas { Width = 32, Height = 32, Opacity = 0 };
+            var docTransform = new TransformGroup();
+            docTransform.Children.Add(_docRot);
+            docTransform.Children.Add(_docY);
+            _docGroup.RenderTransform = docTransform;
+            _docGroup.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M12.5,-1.5 H17.5 L20.5,1.5 V9.5 H12.5 Z"),
+                Fill = Brushes.White,
+                Stroke = DangerRed,
+                StrokeThickness = 1.5,
+                StrokeLineJoin = PenLineJoin.Round
+            });
+            _docGroup.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M14.5,3.5 H18 M14.5,6 H18"),
+                Stroke = DangerRed,
+                StrokeThickness = 1.2,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            });
+            docClipHost.Children.Add(_docGroup);
+            svgCanvas.Children.Add(docClipHost);
+
+            // Lid pivoting at (6, 9.5)
+            var lidGroup = new Canvas { Width = 32, Height = 32, RenderTransform = _lidRot };
+            lidGroup.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M5.5,9.5 H26.5 M12.5,9 V7 A1.5,1.5 0 0 1 14,5.5 H18 A1.5,1.5 0 0 1 19.5,7 V9"),
+                Stroke = DangerRed,
+                StrokeThickness = 1.9,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round
+            });
+            svgCanvas.Children.Add(lidGroup);
+
+            // Bin body scaling around (16, 27)
+            var bodyGroup = new Canvas { Width = 32, Height = 32, RenderTransform = _bodyScale };
+            bodyGroup.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M8,10.5 L9.3,25.1 A2.4,2.4 0 0 0 11.7,27.3 H20.3 A2.4,2.4 0 0 0 22.7,25.1 L24,10.5 M13.5,15 V22.5 M18.5,15 V22.5"),
+                Stroke = DangerRed,
+                StrokeThickness = 1.9,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round
+            });
+            svgCanvas.Children.Add(bodyGroup);
+
+            var viewbox = new Viewbox { Width = 36, Height = 36, Child = svgCanvas, Stretch = Stretch.Uniform };
+            _iconTile = new Border
+            {
+                Width = 60,
+                Height = 60,
+                CornerRadius = new CornerRadius(18),
+                Background = DangerTint,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 16),
+                RenderTransform = _tileY,
+                Child = viewbox
+            };
+
+            var titleTb = new TextBlock
+            {
+                Text = heading,
+                FontSize = 17,
+                FontWeight = FontWeights.Bold,
+                Foreground = InkDark
+            };
+            var descTb = new TextBlock
+            {
+                Text = message,
+                FontSize = 13,
+                LineHeight = 20,
+                Foreground = InkMuted,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 6, 0, 20)
+            };
+
+            _cancelBtn = MakeActionButton(cancelText, false);
+            _deleteBtn = MakeActionButton(confirmText, true);
+            _cancelBtn.Click += (s, e) => CloseWithFade(false);
+            _deleteBtn.Click += (s, e) => PlayDeleteAndClose();
+
+            var btnGrid = new Grid();
+            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(_cancelBtn, 0);
+            Grid.SetColumn(_deleteBtn, 2);
+            btnGrid.Children.Add(_cancelBtn);
+            btnGrid.Children.Add(_deleteBtn);
+
+            var content = new StackPanel();
+            content.Children.Add(_iconTile);
+            content.Children.Add(titleTb);
+            content.Children.Add(descTb);
+            content.Children.Add(btnGrid);
+
+            var cardGroup = new TransformGroup();
+            cardGroup.Children.Add(_cardScale);
+            cardGroup.Children.Add(_cardY);
+
+            _card = new Border
+            {
+                Width = 312,
+                Background = Brushes.White,
+                BorderBrush = LineBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(20),
+                Padding = new Thickness(22, 22, 22, 20),
+                Margin = new Thickness(26, 22, 26, 30),
+                Opacity = 0,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = cardGroup,
+                Effect = new DropShadowEffect
+                {
+                    Color = Color.FromRgb(40, 30, 80),
+                    Opacity = 0.22,
+                    BlurRadius = 28,
+                    ShadowDepth = 10,
+                    Direction = 270
+                },
+                Child = content
+            };
+
+            Content = _card;
+
+            Loaded += (s, e) => PlayEntrance();
+            PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Escape && !_busy) { e.Handled = true; CloseWithFade(false); }
+            };
+        }
+
+        private static Button MakeActionButton(string text, bool isDanger)
+        {
+            var btn = new Button
+            {
+                Content = text,
+                Height = 42,
+                FontFamily = Ui.Sans,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = isDanger ? Brushes.White : InkDark,
+                Cursor = Cursors.Hand,
+                RenderTransformOrigin = new Point(0.5, 0.5)
+            };
+
+            var tpl = new ControlTemplate(typeof(Button));
+            var bd = new FrameworkElementFactory(typeof(Border));
+            bd.Name = "Bd";
+            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
+            bd.SetValue(Border.BackgroundProperty, isDanger ? DangerRed : Brushes.Transparent);
+            bd.SetValue(Border.BorderBrushProperty, isDanger ? Brushes.Transparent : LineBorder);
+            bd.SetValue(Border.BorderThicknessProperty, new Thickness(isDanger ? 0 : 1));
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
+            tpl.VisualTree = bd;
+
+            var hov = new Trigger { Property = IsMouseOverProperty, Value = true };
+            hov.Setters.Add(new Setter(Border.BackgroundProperty, isDanger ? DangerRedHover : Ui.Subtle, "Bd"));
+            var press = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
+            press.Setters.Add(new Setter(RenderTransformProperty, new ScaleTransform(0.95, 0.95)));
+            tpl.Triggers.Add(hov);
+            tpl.Triggers.Add(press);
+            btn.Template = tpl;
+            return btn;
+        }
+
+        private void PlayEntrance()
+        {
+            var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.32 };
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var dur = TimeSpan.FromMilliseconds(360);
+            _cardY.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, dur) { EasingFunction = spring });
+            _cardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.92, 1.0, dur) { EasingFunction = spring });
+            _cardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.92, 1.0, dur) { EasingFunction = spring });
+            _card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+            _cancelBtn.Focus();
+        }
+
+        private void PlayDeleteAndClose()
+        {
+            if (_busy) return;
+            _busy = true;
+            _cancelBtn.IsHitTestVisible = false;
+            _deleteBtn.IsHitTestVisible = false;
+            _cancelBtn.BeginAnimation(OpacityProperty, new DoubleAnimation(0.42, TimeSpan.FromMilliseconds(180)));
+
+            // 1. Lid opens (-38 deg), holds while document drops, snaps shut (+7 deg), settles (0 deg).
+            var lid = new DoubleAnimationUsingKeyFrames();
+            lid.KeyFrames.Add(new SplineDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(0))));
+            lid.KeyFrames.Add(new SplineDoubleKeyFrame(-38, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(240)), new KeySpline(0.3, 1.0, 0.5, 1.0)));
+            lid.KeyFrames.Add(new LinearDoubleKeyFrame(-38, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(620))));
+            lid.KeyFrames.Add(new SplineDoubleKeyFrame(7, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(790)), new KeySpline(0.3, 0.0, 0.5, 1.0)));
+            lid.KeyFrames.Add(new SplineDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(950)), new KeySpline(0.2, 0.8, 0.2, 1.0)));
+            _lidRot.BeginAnimation(RotateTransform.AngleProperty, lid);
+
+            // 2. Document appears and drops into the open bin.
+            var docOp = new DoubleAnimationUsingKeyFrames();
+            docOp.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(0))));
+            docOp.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(140))));
+            docOp.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(260))));
+            docOp.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(700))));
+            _docGroup.BeginAnimation(OpacityProperty, docOp);
+
+            var docMove = new DoubleAnimationUsingKeyFrames();
+            docMove.KeyFrames.Add(new DiscreteDoubleKeyFrame(-14, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(0))));
+            docMove.KeyFrames.Add(new LinearDoubleKeyFrame(-12, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(260))));
+            docMove.KeyFrames.Add(new SplineDoubleKeyFrame(14, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(630)), new KeySpline(0.5, 0.0, 0.6, 1.0)));
+            _docY.BeginAnimation(TranslateTransform.YProperty, docMove);
+
+            var docSpin = new DoubleAnimationUsingKeyFrames();
+            docSpin.KeyFrames.Add(new DiscreteDoubleKeyFrame(-8, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(0))));
+            docSpin.KeyFrames.Add(new LinearDoubleKeyFrame(-4, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(260))));
+            docSpin.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(560))));
+            _docRot.BeginAnimation(RotateTransform.AngleProperty, docSpin);
+
+            // 3. Bin body squash & rebound when lid snaps shut.
+            var sx = new DoubleAnimationUsingKeyFrames();
+            sx.KeyFrames.Add(new DiscreteDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(760))));
+            sx.KeyFrames.Add(new LinearDoubleKeyFrame(1.07, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(850))));
+            sx.KeyFrames.Add(new LinearDoubleKeyFrame(0.97, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(950))));
+            sx.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1060))));
+            _bodyScale.BeginAnimation(ScaleTransform.ScaleXProperty, sx);
+
+            var sy = new DoubleAnimationUsingKeyFrames();
+            sy.KeyFrames.Add(new DiscreteDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(760))));
+            sy.KeyFrames.Add(new LinearDoubleKeyFrame(0.90, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(850))));
+            sy.KeyFrames.Add(new LinearDoubleKeyFrame(1.04, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(950))));
+            sy.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1060))));
+            _bodyScale.BeginAnimation(ScaleTransform.ScaleYProperty, sy);
+
+            // 4. Icon tile gentle impact bounce.
+            var tile = new DoubleAnimationUsingKeyFrames();
+            tile.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(780))));
+            tile.KeyFrames.Add(new LinearDoubleKeyFrame(2, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(850))));
+            tile.KeyFrames.Add(new LinearDoubleKeyFrame(-1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(950))));
+            tile.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1060))));
+            tile.Completed += (s, e) => CloseWithFade(true, true);
+            _tileY.BeginAnimation(TranslateTransform.YProperty, tile);
+        }
+
+        private void CloseWithFade(bool result, bool fromDelete = false)
+        {
+            if (_busy && !fromDelete) return;
+            _busy = true;
+            var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+            var dur = TimeSpan.FromMilliseconds(200);
+            var fade = new DoubleAnimation(0, dur) { EasingFunction = ease };
+            fade.Completed += (s, e) => { DialogResult = result; };
+            _cardY.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, dur) { EasingFunction = ease });
+            _cardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.93, dur) { EasingFunction = ease });
+            _cardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.93, dur) { EasingFunction = ease });
+            _card.BeginAnimation(OpacityProperty, fade);
+        }
+    }
+
+    internal sealed class FluentToggle : CheckBox
+    {
+        private static readonly Color OnColor = Color.FromRgb(22, 163, 74);
+        private static readonly Color OffColor = Color.FromRgb(203, 213, 225);
+        private Border _track;
+        private TranslateTransform _knobX;
+
+        internal FluentToggle()
+        {
+            Style = (Style)Ui.Resources["ToggleSwitch"];
+        }
+
+        public override void OnApplyTemplate()
+        {
+            base.OnApplyTemplate();
+            _track = GetTemplateChild("PART_Track") as Border;
+            var knob = GetTemplateChild("PART_Knob") as FrameworkElement;
+            _knobX = knob != null ? knob.RenderTransform as TranslateTransform : null;
+            UpdateVisual(false);
+        }
+
+        protected override void OnChecked(RoutedEventArgs e) { base.OnChecked(e); UpdateVisual(IsLoaded); }
+        protected override void OnUnchecked(RoutedEventArgs e) { base.OnUnchecked(e); UpdateVisual(IsLoaded); }
+
+        private void UpdateVisual(bool animate)
+        {
+            if (_track == null || _knobX == null) return;
+            bool on = IsChecked == true;
+            double targetX = on ? 18.0 : 0.0;
+            Color targetColor = on ? OnColor : OffColor;
+            var bg = _track.Background as SolidColorBrush;
+            var bd = _track.BorderBrush as SolidColorBrush;
+            if (bg == null || bg.IsFrozen) { bg = new SolidColorBrush(targetColor); _track.Background = bg; }
+            if (bd == null || bd.IsFrozen) { bd = new SolidColorBrush(targetColor); _track.BorderBrush = bd; }
+
+            if (animate)
+            {
+                var dur = TimeSpan.FromMilliseconds(170);
+                var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+                _knobX.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(targetX, dur) { EasingFunction = ease });
+                bg.BeginAnimation(SolidColorBrush.ColorProperty, new System.Windows.Media.Animation.ColorAnimation(targetColor, dur));
+                bd.BeginAnimation(SolidColorBrush.ColorProperty, new System.Windows.Media.Animation.ColorAnimation(targetColor, dur));
+            }
+            else
+            {
+                _knobX.BeginAnimation(TranslateTransform.XProperty, null);
+                _knobX.X = targetX;
+                bg.BeginAnimation(SolidColorBrush.ColorProperty, null);
+                bg.Color = targetColor;
+                bd.BeginAnimation(SolidColorBrush.ColorProperty, null);
+                bd.Color = targetColor;
+            }
+        }
+    }
+}
