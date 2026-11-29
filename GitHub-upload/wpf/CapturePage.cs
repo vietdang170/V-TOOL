@@ -280,7 +280,8 @@ namespace VietDang.VTool.Wpf
 
         private void RecordingFinished(bool showWindow)
         {
-            string error = _recorder.Error, warning = _recorder.Warning;
+            string error = _recorder.Error, warning = _recorder.Warning, saved = _recorder.SavedPath;
+            bool tooShort = _recorder.Frames == 0;
             _recorder = null;
             _clock.Stop();
             if (_frame != null) { _frame.Close(); _frame = null; }
@@ -288,11 +289,14 @@ namespace VietDang.VTool.Wpf
             if (showWindow && !_disposed) _owner.Show();
             if (error != null)
             {
-                Ui.Alert(_owner, "Ghi hình lỗi:\n" + error + "\n\nWindows bản N cần cài Media Feature Pack để có bộ mã hóa MP4.", "Ghi hình", "error");
+                string note = saved != null ? "\n\nPhần đã ghi được vẫn được lưu:\n" + saved
+                    : tooShort ? "" : "\n\nWindows bản N cần cài Media Feature Pack để có bộ mã hóa MP4.";
+                Ui.Alert(_owner, "Ghi hình lỗi:\n" + error + note, "Ghi hình", "error");
+                if (saved != null) ShowInFolder(saved);
                 return;
             }
             if (warning != null) Ui.Alert(_owner, "Đã lưu video nhưng:\n" + warning, "Ghi hình", "warning");
-            ShowInFolder(_recordPath);
+            ShowInFolder(saved);
         }
 
         private void UpdateRecordingUi()

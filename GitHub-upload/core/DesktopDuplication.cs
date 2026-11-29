@@ -16,7 +16,11 @@ namespace VietDang.VTool
 
         private readonly Rectangle _area;   // in screen coordinates
         private Rectangle _monitor;         // the output's desktop rectangle
-        private IntPtr _adapter, _output1, _device, _context, _duplication, _staging;
+        private IntPtr _adapter, _output1, _device, _context, _duplication;
+        // Two staging textures: the copy of a new frame goes into one while the previous copy, long finished on the
+        // GPU, is read from the other. Reading the copy just made would stall until the GPU catches up (~20 ms at 1440p).
+        private readonly IntPtr[] _staging = new IntPtr[2];
+        private int _next, _pending = -1;
 
         // Throws when the area is not inside one monitor or duplication is not available; the caller falls back to GDI.
         internal DesktopDuplication(Rectangle area)
@@ -70,59 +74,78 @@ namespace VietDang.VTool
                 Width = _area.Width, Height = _area.Height, MipLevels = 1, ArraySize = 1, Format = 87 /* B8G8R8A8 */,
                 SampleCount = 1, Usage = 3 /* staging */, CpuAccess = 0x20000 /* read */
             };
-            Check(Call<CreateTextureFn>(_device, 5)(_device, ref desc2, IntPtr.Zero, out _staging));
+            for (int i = 0; i < 2; i++) Check(Call<CreateTextureFn>(_device, 5)(_device, ref desc2, IntPtr.Zero, out _staging[i]));
         }
 
-        // Copies the newest screen image of the area into dest (top-down BGRA, stride = width * 4).
-        // Returns false when nothing changed on screen since the last call; dest then still holds that frame.
+        // Copies the newest screen image of the area into dest (top-down BGRA, stride = width * 4), one call late:
+        // each call queues the GPU copy of the frame it finds and hands over the one queued by the call before.
+        // Returns false when there was nothing new to hand over; dest then still holds the last frame.
         internal bool Grab(IntPtr dest, int timeoutMs)
         {
+            // After the lock screen, a UAC prompt or a mode change the duplication is lost; keep trying to get it back
+            // instead of failing the recording (the video simply holds the last image meanwhile).
+            if (_duplication == IntPtr.Zero && Call<DuplicateFn>(_output1, 22)(_output1, _device, out _duplication) < 0)
+            {
+                _duplication = IntPtr.Zero;
+                return Flush(dest);
+            }
             FrameInfo info;
             IntPtr resource;
             int hr = Call<AcquireFn>(_duplication, 8)(_duplication, timeoutMs, out info, out resource);
-            if (hr == WaitTimeout) return false;
-            if (hr == AccessLost)
+            if (hr == WaitTimeout) return Flush(dest);
+            if (hr < 0)
             {
-                // Resolution change, UAC prompt, full-screen game…: start a new duplication and keep going.
                 Marshal.Release(_duplication);
                 _duplication = IntPtr.Zero;
-                Check(Call<DuplicateFn>(_output1, 22)(_output1, _device, out _duplication));
-                return false;
+                return Flush(dest);
             }
-            Check(hr);
+            int copied = -1;
             try
             {
-                if (info.LastPresentTime == 0) return false; // only the pointer moved; the image is unchanged
-                IntPtr texture;
-                Guid texId = Texture2DId;
-                Check(Marshal.QueryInterface(resource, ref texId, out texture));
-                try
+                if (info.LastPresentTime != 0) // 0 = only the pointer moved; the image is unchanged
                 {
-                    var box = new Box { Left = _area.X - _monitor.X, Top = _area.Y - _monitor.Y, Right = _area.Right - _monitor.X, Bottom = _area.Bottom - _monitor.Y, Back = 1 };
-                    Call<CopyRegionFn>(_context, 46)(_context, _staging, 0, 0, 0, 0, texture, 0, ref box);
+                    IntPtr texture;
+                    Guid texId = Texture2DId;
+                    Check(Marshal.QueryInterface(resource, ref texId, out texture));
+                    try
+                    {
+                        var box = new Box { Left = _area.X - _monitor.X, Top = _area.Y - _monitor.Y, Right = _area.Right - _monitor.X, Bottom = _area.Bottom - _monitor.Y, Back = 1 };
+                        Call<CopyRegionFn>(_context, 46)(_context, _staging[_next], 0, 0, 0, 0, texture, 0, ref box);
+                        copied = _next;
+                    }
+                    finally { Marshal.Release(texture); }
                 }
-                finally { Marshal.Release(texture); }
             }
             finally
             {
                 Marshal.Release(resource);
                 Call<ReleaseFrameFn>(_duplication, 14)(_duplication);
             }
+            bool wrote = Flush(dest);
+            if (copied >= 0) { _pending = copied; _next = copied ^ 1; }
+            return wrote;
+        }
+
+        private bool Flush(IntPtr dest)
+        {
+            if (_pending < 0) return false;
+            IntPtr staging = _staging[_pending];
+            _pending = -1;
             Mapped map;
-            Check(Call<MapFn>(_context, 14)(_context, _staging, 0, 1 /* read */, 0, out map));
+            Check(Call<MapFn>(_context, 14)(_context, staging, 0, 1 /* read */, 0, out map));
             try
             {
                 int row = _area.Width * 4;
-                for (int y = 0; y < _area.Height; y++) CopyMemory(dest + y * row, map.Data + y * map.RowPitch, (UIntPtr)row);
+                if (map.RowPitch == row) CopyMemory(dest, map.Data, (UIntPtr)((long)row * _area.Height));
+                else for (int y = 0; y < _area.Height; y++) CopyMemory(dest + y * row, map.Data + y * map.RowPitch, (UIntPtr)row);
             }
-            finally { Call<UnmapFn>(_context, 15)(_context, _staging, 0); }
+            finally { Call<UnmapFn>(_context, 15)(_context, staging, 0); }
             return true;
         }
-
         public void Dispose()
         {
-            foreach (IntPtr p in new[] { _staging, _duplication, _context, _device, _output1, _adapter }) if (p != IntPtr.Zero) Marshal.Release(p);
-            _staging = _duplication = _context = _device = _output1 = _adapter = IntPtr.Zero;
+            foreach (IntPtr p in new[] { _staging[0], _staging[1], _duplication, _context, _device, _output1, _adapter }) if (p != IntPtr.Zero) Marshal.Release(p);
+            _staging[0] = _staging[1] = _duplication = _context = _device = _output1 = _adapter = IntPtr.Zero;
         }
 
         private static T Call<T>(IntPtr obj, int slot) where T : class

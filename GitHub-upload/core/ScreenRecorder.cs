@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -19,10 +21,11 @@ namespace VietDang.VTool
 
     internal sealed class ScreenRecorder
     {
-        internal const int Fps = 30;
+        // 60 fps: at 30 a mouse drag or a scroll on a 60–144 Hz screen is sampled unevenly and looks jerky.
+        internal const int Fps = 60;
         private const long Frame100ns = 10000000L / Fps;
         private readonly Rectangle _area;
-        private readonly string _path;
+        private readonly string _path, _temp;
         private readonly RecordOptions _options;
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
         private readonly object _writeLock = new object();
@@ -32,6 +35,7 @@ namespace VietDang.VTool
         private int _videoStream, _audioStream = -1;
         internal string Error { get; private set; }
         internal string Warning { get; private set; }
+        internal string SavedPath { get; private set; }   // the finished video, once it is complete
         internal int Frames, Dropped; // frames sent to the encoder / skipped because it was behind
         internal event Action Finished;
 
@@ -41,6 +45,9 @@ namespace VietDang.VTool
             _area = new Rectangle(area.X, area.Y, Math.Max(2, area.Width & ~1), Math.Max(2, area.Height & ~1));
             _path = path;
             _options = options;
+            // Recorded into a hidden file and renamed only when complete, so nobody (a player, Explorer's thumbnails,
+            // antivirus) opens a half-written MP4: that is what gave "cannot access local storage" (0x80070323).
+            _temp = Path.Combine(Path.GetDirectoryName(path), "~" + Guid.NewGuid().ToString("N") + ".mp4");
         }
 
         internal Rectangle Area { get { return _area; } }
@@ -62,7 +69,12 @@ namespace VietDang.VTool
             bool started = false, precise = false;
             AudioSource mic = null, speaker = null;
             DesktopDuplication gpu = null;
-            var queue = new BlockingCollection<IMFSample>(8);
+            // Frames travel from the capture thread to the encoder in a few reusable buffers; the encoder thread does
+            // the Media Foundation allocation and copy, so the capture thread keeps the 60 fps pace even at 1440p.
+            int frameBytes = _area.Width * _area.Height * 4;
+            var pool = new IntPtr[5];
+            var free = new BlockingCollection<IntPtr>();
+            var queue = new BlockingCollection<KeyValuePair<IntPtr, long>>();
             Thread encoder = null, audio = null;
             try
             {
@@ -75,13 +87,14 @@ namespace VietDang.VTool
                 catch (Exception) { gpu = null; } // vùng trải qua 2 màn hình, Windows 7, Remote Desktop…: dùng GDI chậm hơn
 
                 CreateWriter(mic != null || speaker != null);
+                for (int i = 0; i < pool.Length; i++) { pool[i] = Marshal.AllocHGlobal(frameBytes); free.Add(pool[i]); }
                 encoder = new Thread(() =>
                 {
-                    foreach (IMFSample sample in queue.GetConsumingEnumerable())
+                    foreach (KeyValuePair<IntPtr, long> frame in queue.GetConsumingEnumerable())
                     {
-                        try { if (Error == null) lock (_writeLock) Check(_writer.WriteSample(_videoStream, sample)); }
+                        try { if (Error == null) WriteFrame(frame.Key, frame.Value, frameBytes); }
                         catch (Exception ex) { Error = ex.Message; _stop.Set(); }
-                        finally { Marshal.ReleaseComObject(sample); }
+                        finally { free.Add(frame.Key); }
                     }
                 }) { IsBackground = true, Name = "Screen encoder" };
                 encoder.SetApartmentState(ApartmentState.MTA);
@@ -94,7 +107,7 @@ namespace VietDang.VTool
                     audio.SetApartmentState(ApartmentState.MTA);
                     audio.Start();
                 }
-                CaptureLoop(gpu, queue);
+                CaptureLoop(gpu, free, queue);
             }
             catch (Exception ex) { Error = ex.Message; }
             finally
@@ -103,16 +116,26 @@ namespace VietDang.VTool
                 if (encoder != null) encoder.Join();
                 _stop.Set();
                 if (audio != null) audio.Join();
+                // Finalize whenever frames were written, even after an error, so what was recorded stays playable.
+                bool complete = false;
                 if (_writer != null)
                 {
-                    if (Error == null) { try { Check(_writer.Finalize_()); } catch (Exception ex) { Error = ex.Message; } }
+                    if (Frames > 0) { try { Check(_writer.Finalize_()); complete = true; } catch (Exception ex) { if (Error == null) Error = ex.Message; } }
+                    else if (Error == null) Error = "Video quá ngắn, chưa ghi được khung hình nào.";
                     Marshal.ReleaseComObject(_writer);
                 }
+                foreach (IntPtr memory in pool) if (memory != IntPtr.Zero) Marshal.FreeHGlobal(memory);
                 if (gpu != null) gpu.Dispose();
                 if (mic != null) mic.Dispose();
                 if (speaker != null) speaker.Dispose();
                 if (started) MF.MFShutdown();
                 if (precise) timeEndPeriod(1);
+                try
+                {
+                    if (complete) { SavedPath = FreeName(_path); File.Move(_temp, SavedPath); File.SetAttributes(SavedPath, FileAttributes.Normal); }
+                    else if (File.Exists(_temp)) File.Delete(_temp);
+                }
+                catch (Exception ex) { if (Error == null) Error = ex.Message; }
                 if (Finished != null) Finished();
             }
         }
@@ -134,11 +157,12 @@ namespace VietDang.VTool
             IMFAttributes settings;
             Check(MF.MFCreateAttributes(out settings, 1));
             settings.SetUINT32(MF.HardwareTransforms, 1); // use the graphics card's encoder when it has one
-            Check(MF.MFCreateSinkWriterFromURL(_path, IntPtr.Zero, settings, out _writer));
+            Check(MF.MFCreateSinkWriterFromURL(_temp, IntPtr.Zero, settings, out _writer));
             Marshal.ReleaseComObject(settings);
+            try { File.SetAttributes(_temp, FileAttributes.Hidden); } catch (IOException) { }
 
             IMFMediaType output = NewType(MF.Video, MF.H264);
-            output.SetUINT32(MF.AvgBitrate, (int)Math.Min(24000000L, Math.Max(2000000L, (long)w * h * 4)));
+            output.SetUINT32(MF.AvgBitrate, (int)Math.Min(40000000L, Math.Max(3000000L, (long)w * h * 6)));
             output.SetUINT32(MF.InterlaceMode, 2); // progressive
             output.SetUINT64(MF.FrameSize, Pack(w, h));
             output.SetUINT64(MF.FrameRate, Pack(Fps, 1));
@@ -188,7 +212,31 @@ namespace VietDang.VTool
         }
 
         // ---- video ----------------------------------------------------------------------------------------
-        private void CaptureLoop(DesktopDuplication gpu, BlockingCollection<IMFSample> queue)
+        private void WriteFrame(IntPtr pixels, long time, int frameBytes)
+        {
+            IMFMediaBuffer buffer; Check(MF.MFCreateMemoryBuffer(frameBytes, out buffer));
+            IMFSample sample = null;
+            try
+            {
+                IntPtr dest; int max, cur;
+                Check(buffer.Lock(out dest, out max, out cur));
+                try { MF.CopyMemory(dest, pixels, (UIntPtr)frameBytes); }
+                finally { buffer.Unlock(); }
+                Check(buffer.SetCurrentLength(frameBytes));
+                Check(MF.MFCreateSample(out sample));
+                Check(sample.AddBuffer(buffer));
+                Check(sample.SetSampleTime(time));
+                Check(sample.SetSampleDuration(Frame100ns));
+                lock (_writeLock) Check(_writer.WriteSample(_videoStream, sample));
+            }
+            finally
+            {
+                if (sample != null) Marshal.ReleaseComObject(sample);
+                Marshal.ReleaseComObject(buffer);
+            }
+        }
+
+        private void CaptureLoop(DesktopDuplication gpu, BlockingCollection<IntPtr> free, BlockingCollection<KeyValuePair<IntPtr, long>> queue)
         {
             int w = _area.Width, h = _area.Height, stride = w * 4, frameBytes = stride * h;
             IntPtr latest = Marshal.AllocHGlobal(frameBytes);  // the last screen image; duplication only reports changes
@@ -203,7 +251,7 @@ namespace VietDang.VTool
                     {
                         long wait = (next - Now()) / 10000;
                         if (_stop.WaitOne((int)Math.Max(0, wait))) return;
-                        // Stamp frames on the 30 fps grid so playback is even; a late frame skips the slots it missed.
+                        // Stamp frames on the frame-rate grid so playback is even; a late frame skips the slots it missed.
                         long slot = Now() / Frame100ns;
                         next = (slot + 1) * Frame100ns;
                         if (slot == lastSlot) continue; // woke a little early
@@ -224,28 +272,26 @@ namespace VietDang.VTool
                         }
                         first = false;
 
-                        IMFMediaBuffer buffer; Check(MF.MFCreateMemoryBuffer(frameBytes, out buffer));
-                        IntPtr dest; int max, cur;
-                        Check(buffer.Lock(out dest, out max, out cur));
-                        try
-                        {
-                            MF.CopyMemory(dest, latest, (UIntPtr)frameBytes);
-                            if (_options.Cursor) using (var frame = new Bitmap(w, h, stride, PixelFormat.Format32bppRgb, dest)) DrawCursor(frame);
-                        }
-                        finally { buffer.Unlock(); }
-                        Check(buffer.SetCurrentLength(frameBytes));
-                        IMFSample sample; Check(MF.MFCreateSample(out sample));
-                        Check(sample.AddBuffer(buffer));
-                        Marshal.ReleaseComObject(buffer);
-                        Check(sample.SetSampleTime(time));
-                        Check(sample.SetSampleDuration(Frame100ns));
-                        // A full queue means the encoder is behind: drop this frame rather than stall the capture.
-                        if (queue.TryAdd(sample)) Frames++;
-                        else { Marshal.ReleaseComObject(sample); Dropped++; }
+                        // No free buffer means the encoder is behind: skip this frame rather than stall the capture.
+                        IntPtr pixels;
+                        if (!free.TryTake(out pixels)) { Dropped++; continue; }
+                        MF.CopyMemory(pixels, latest, (UIntPtr)frameBytes);
+                        if (_options.Cursor) DrawCursor(pixels, w, h);
+                        queue.Add(new KeyValuePair<IntPtr, long>(pixels, time));
+                        Frames++;
                     }
                 }
             }
             finally { Marshal.FreeHGlobal(latest); }
+        }
+
+        // "Ghi hinh … .mp4", or "Ghi hinh … (2).mp4" when that name is taken.
+        private static string FreeName(string path)
+        {
+            string stem = Path.Combine(Path.GetDirectoryName(path), Path.GetFileNameWithoutExtension(path));
+            string candidate = path;
+            for (int i = 2; File.Exists(candidate); i++) candidate = stem + " (" + i + ").mp4";
+            return candidate;
         }
 
         private long Now() { return _clock.ElapsedTicks * 10000000L / Stopwatch.Frequency; }
@@ -306,7 +352,14 @@ namespace VietDang.VTool
         [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint milliseconds);
         [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint milliseconds);
 
-        private void DrawCursor(Bitmap frame)
+        // Drawing on the whole frame through GDI made GDI+ copy all of it twice (29 ms at 1440p, more than a frame at
+        // 60 fps). Instead the pixels under the pointer go into a small tile, the cursor is drawn there (inverting
+        // cursors such as the text I-beam then look right) and the tile is copied back.
+        private const int Tile = 128;
+        private Bitmap _tile;
+        private Graphics _tileGraphics;
+
+        private void DrawCursor(IntPtr frame, int w, int h)
         {
             var info = new CursorInfo { Size = Marshal.SizeOf(typeof(CursorInfo)) };
             if (!GetCursorInfo(ref info) || (info.Flags & 1) == 0 || !_area.Contains(info.Position)) return;
@@ -314,14 +367,31 @@ namespace VietDang.VTool
             if (!GetIconInfo(info.Cursor, out icon)) return;
             if (icon.Mask != IntPtr.Zero) DeleteObject(icon.Mask);
             if (icon.Color != IntPtr.Zero) DeleteObject(icon.Color);
-            using (Graphics g = Graphics.FromImage(frame))
-            {
-                IntPtr dc = g.GetHdc();
-                try { DrawIconEx(dc, info.Position.X - icon.HotX - _area.X, info.Position.Y - icon.HotY - _area.Y, info.Cursor, 0, 0, 0, IntPtr.Zero, 3); }
-                finally { g.ReleaseHdc(dc); }
-            }
+            int x = info.Position.X - icon.HotX - _area.X, y = info.Position.Y - icon.HotY - _area.Y;
+            Rectangle part = Rectangle.Intersect(new Rectangle(x, y, Tile, Tile), new Rectangle(0, 0, w, h));
+            if (part.IsEmpty) return;
+            if (_tile == null) { _tile = new Bitmap(Tile, Tile, PixelFormat.Format32bppRgb); _tileGraphics = Graphics.FromImage(_tile); }
+            CopyTile(frame, w, part, x, y, true);
+            IntPtr dc = _tileGraphics.GetHdc();
+            try { DrawIconEx(dc, 0, 0, info.Cursor, 0, 0, 0, IntPtr.Zero, 3); }
+            finally { _tileGraphics.ReleaseHdc(dc); }
+            CopyTile(frame, w, part, x, y, false);
         }
 
+        private void CopyTile(IntPtr frame, int w, Rectangle part, int x, int y, bool intoTile)
+        {
+            BitmapData bits = _tile.LockBits(new Rectangle(0, 0, Tile, Tile), intoTile ? ImageLockMode.WriteOnly : ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            try
+            {
+                for (int row = part.Top; row < part.Bottom; row++)
+                {
+                    IntPtr inFrame = frame + (row * w + part.Left) * 4, inTile = bits.Scan0 + (row - y) * bits.Stride + (part.Left - x) * 4;
+                    if (intoTile) MF.CopyMemory(inTile, inFrame, (UIntPtr)(part.Width * 4));
+                    else MF.CopyMemory(inFrame, inTile, (UIntPtr)(part.Width * 4));
+                }
+            }
+            finally { _tile.UnlockBits(bits); }
+        }
         private static long Pack(int high, int low) { return ((long)high << 32) | (uint)low; }
         private static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
     }

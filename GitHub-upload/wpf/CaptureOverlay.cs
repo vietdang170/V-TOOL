@@ -109,6 +109,13 @@ namespace VietDang.VTool.Wpf
             _eraser = MakeEraser(out _eraserIcon);
             Cursor = _crosshair;
             Text = "V-TOOL chụp màn hình";
+            // Browsers and Electron apps (Meet, Zoom web, Teams) stop drawing a window another opaque window fully
+            // covers, then flash black when it is uncovered. They skip covering windows whose shape is not a plain
+            // rectangle, so a 1-pixel notch in the bottom-right corner keeps their video running under the overlay.
+            // (A see-through layered window did the same, but made the whole screen flicker as it opened.)
+            var shape = new Region(new Rectangle(0, 0, screen.Width, screen.Height));
+            shape.Exclude(new Rectangle(screen.Width - 1, screen.Height - 1, 1, 1));
+            Region = shape;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
         }
 
@@ -183,6 +190,10 @@ namespace VietDang.VTool.Wpf
             return font;
         }
 
+        protected override CreateParams CreateParams
+        {
+            get { CreateParams p = base.CreateParams; p.ExStyle |= 0x80; return p; } // tool window: not an app window to the shell or occlusion checks
+        }
         protected override void OnShown(EventArgs e) { base.OnShown(e); Activate(); }
 
         protected override void Dispose(bool disposing)
