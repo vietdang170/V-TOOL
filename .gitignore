@@ -1,0 +1,10 @@
+# Created again by build-vtool.cmd and release.cmd, so not kept in the repository
+*.exe
+*.exe.bak
+*.exe.old
+*.exe.new
+*.exe.failed
+obj/
+release/
+build.log
+GitHub-upload*/
