@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 // Full-screen region picker over a frozen screenshot. The region can be moved and resized with its handles.
@@ -12,7 +13,7 @@ using System.Windows.Forms;
 // Plain GDI+ in one WinForms window: pixel-exact on every DPI and quick to open.
 namespace VietDang.VTool.Wpf
 {
-    internal enum DrawTool { Pen, Line, Arrow, Box, Marker, Text, Mosaic, Eraser }
+    internal enum DrawTool { Pen, Line, Arrow, Box, Marker, Text, Mosaic, Eraser, Emoji, Number }
 
     internal sealed class Mark
     {
@@ -20,7 +21,16 @@ namespace VietDang.VTool.Wpf
         internal Color Color;
         internal int Size;   // stroke width, text height or mosaic block, in pixels
         internal readonly List<Point> Points = new List<Point>();
-        internal string Text = "";
+        internal string Text = "";   // text, or the emoji
+        internal float Angle;        // emoji rotation in degrees, around Points[0] (its centre)
+        internal Mark Origin;        // undo entries only: the mark this snapshot restores
+
+        internal Mark Snapshot()
+        {
+            var copy = new Mark { Tool = Tool, Color = Color, Size = Size, Text = Text, Angle = Angle, Origin = this };
+            copy.Points.AddRange(Points);
+            return copy;
+        }
     }
 
     internal sealed class CaptureOverlay : Form
@@ -29,11 +39,13 @@ namespace VietDang.VTool.Wpf
         private static readonly Color Accent = Color.FromArgb(59, 130, 246), BarColor = Color.FromArgb(40, 40, 44), ButtonHover = Color.FromArgb(64, 64, 70);
         private const int EdgeL = 1, EdgeT = 2, EdgeR = 4, EdgeB = 8, SliderWidth = 150;
 
-        private enum Drag { None, New, Move, Resize, Draw, Slider }
+        private enum Drag { None, New, Move, Resize, Draw, Slider, Emoji, Place }
+        private enum Part { None, Body, Corner, Rotate }
 
         private sealed class ToolButton
         {
-            internal Rectangle Bounds;
+            internal Rectangle Bounds;   // on screen (scaled for DPI)
+            internal Size Logical;        // the size the icon is drawn at, before DPI scaling
             internal string Tip;
             internal Action Click;
             internal Func<bool> Active;
@@ -47,10 +59,12 @@ namespace VietDang.VTool.Wpf
         private readonly bool _record;
         private readonly Bitmap _screen, _dimmed;
         private readonly Point _origin;
-        private readonly Font _iconFont, _labelFont;
+        private readonly Font _iconFont, _labelFont, _barFont; // _labelFont is DPI-scaled; the others are drawn under the toolbar's scale transform
+        private readonly float _ui;                             // DPI scale of the toolbar and labels (1 at 96 DPI)
+        private int U(float value) { return (int)Math.Round(value * _ui); }
         private readonly Dictionary<int, Font> _textFonts = new Dictionary<int, Font>();
         private readonly List<Mark> _marks = new List<Mark>();
-        private readonly Stack<KeyValuePair<int, Mark>> _undo = new Stack<KeyValuePair<int, Mark>>(); // index -1 = added, else removed at index
+        private readonly Stack<KeyValuePair<int, Mark>> _undo = new Stack<KeyValuePair<int, Mark>>(); // index -1 = added, -2 = changed (value = snapshot), else removed at index
         private readonly List<ToolButton> _buttons = new List<ToolButton>();
         private Rectangle _sel, _bar, _dragSel, _beforeFull;
         private bool _adjusting, _typing;
@@ -61,6 +75,15 @@ namespace VietDang.VTool.Wpf
         private int _size = 4;   // one size for every tool, in pixels
         private Color _color = Color.FromArgb(229, 57, 53);
         private ColorPicker _picker;
+        private EmojiPicker _emojiPicker;
+        private int _emojiPickerClosedAt;
+        private string _emoji = EmojiPicker.LastUsed;
+        private Cursor _emojiCursor;       // the chosen emoji as the pointer while placing it
+        private IntPtr _emojiCursorIcon;
+        private string _emojiCursorFor;
+        private Mark _picked, _before;     // the emoji being edited, and how it was when the drag began
+        private Part _part;
+        private PointF _grab;
         private int _pickerClosedAt;
         private Mark _active;
         private ToolButton _hover, _sliding;
@@ -83,6 +106,15 @@ namespace VietDang.VTool.Wpf
         internal RecordOptions Options;        // record: toggled from the bar
         internal Rectangle Selected { get; private set; }  // record: chosen region in screen coordinates
         internal string SavedPath { get; private set; }
+        internal Bitmap OcrImage { get; private set; }   // capture: set when the user asked for the text in the region
+        internal bool OcrDone { get; private set; }      // capture: the text was read before the overlay closed (not cancelled with Esc)
+        internal string OcrText { get; private set; }
+        internal string OcrLanguage { get; private set; }
+        internal Exception OcrError { get; private set; }
+        private volatile int _ocrProgress;              // 0–100, or -1 when the engine cannot tell; written by the OCR thread
+        private float _ocrShown;                        // what the bar shows, easing towards _ocrProgress
+        private Timer _ocrTimer;                        // non-null while reading: the region stays up with a progress bar
+        private int _ocrTick;
 
         internal CaptureOverlay(bool record)
         {
@@ -96,7 +128,9 @@ namespace VietDang.VTool.Wpf
             using (var shade = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillRectangle(shade, 0, 0, screen.Width, screen.Height);
 
             _iconFont = IconFont();
-            _labelFont = new Font("Segoe UI", 12f, GraphicsUnit.Pixel);
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) _ui = Math.Max(1f, g.DpiX / 96f);
+            _labelFont = new Font("Segoe UI", 13f * _ui, FontStyle.Bold, GraphicsUnit.Pixel);
+            _barFont = new Font("Segoe UI", 13f, FontStyle.Bold, GraphicsUnit.Pixel);
 
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
@@ -106,6 +140,7 @@ namespace VietDang.VTool.Wpf
             ShowInTaskbar = false;
             KeyPreview = true;
             _crosshair = MakeCrosshair(out _crosshairIcon);
+            if (!record) EmojiPicker.Warm();
             _eraser = MakeEraser(out _eraserIcon);
             Cursor = _crosshair;
             Text = "V-TOOL chụp màn hình";
@@ -200,9 +235,12 @@ namespace VietDang.VTool.Wpf
         {
             if (disposing)
             {
-                _screen.Dispose(); _dimmed.Dispose(); _iconFont.Dispose(); _labelFont.Dispose();
+                _screen.Dispose(); _dimmed.Dispose(); _iconFont.Dispose(); _labelFont.Dispose(); _barFont.Dispose();
+                if (_ocrTimer != null) _ocrTimer.Dispose();
                 foreach (Font f in _textFonts.Values) f.Dispose();
                 if (_picker != null) _picker.Close();
+                if (_emojiPicker != null) _emojiPicker.Close();
+                if (_emojiCursor != null) { _emojiCursor.Dispose(); DestroyIcon(_emojiCursorIcon); }
                 _crosshair.Dispose();
                 DestroyIcon(_crosshairIcon);
                 _eraser.Dispose();
@@ -215,6 +253,7 @@ namespace VietDang.VTool.Wpf
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (_ocrTimer != null) return; // reading: only Esc does anything
             if (e.Button == MouseButtons.Right) { Reselect(); return; }
             if (e.Button != MouseButtons.Left) return;
             _down = e.Location;
@@ -229,6 +268,21 @@ namespace VietDang.VTool.Wpf
                     return;
                 }
                 if (_typing) CommitText();
+                if (SizeLabel().Contains(e.Location)) { EditSize(); return; }
+                if (!_record && (_tool == null || ObjectTool))
+                {
+                    Part part;
+                    Mark hit = HitEmoji(e.Location, out part);
+                    if (hit != null) { BeginEmojiDrag(hit, part, e.Location); return; }
+                    if (ObjectTool && _sel.Contains(e.Location))
+                    {
+                        // A click places the emoji; a drag (more than 4 px) moves the region instead.
+                        if (_picked != null) { InvalidateEmoji(_picked); _picked = null; }
+                        _drag = Drag.Place;
+                        return;
+                    }
+                    if (_picked != null) { InvalidateEmoji(_picked); _picked = null; }
+                }
                 _edges = EdgesAt(e.Location);
                 if (_edges != 0) { _drag = Drag.Resize; return; }
                 if (_sel.Contains(e.Location))
@@ -254,6 +308,7 @@ namespace VietDang.VTool.Wpf
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (_ocrTimer != null) return;
             int dx = e.X - _down.X, dy = e.Y - _down.Y;
             switch (_drag)
             {
@@ -273,6 +328,10 @@ namespace VietDang.VTool.Wpf
                     Change(Rectangle.FromLTRB(Math.Min(l, r), Math.Min(t, b), Math.Max(l, r), Math.Max(t, b)));
                     return;
                 case Drag.Slider: Slide(_sliding, e.X); return;
+                case Drag.Emoji: DragEmoji(e.Location); return;
+                case Drag.Place:
+                    if (Math.Abs(dx) + Math.Abs(dy) > 4) _drag = Drag.Move;
+                    return;
                 case Drag.Draw:
                     Point p = Clamp(e.Location, _sel);
                     if (_active.Tool == DrawTool.Pen || _active.Tool == DrawTool.Marker)
@@ -301,6 +360,7 @@ namespace VietDang.VTool.Wpf
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (_ocrTimer != null) return;
             Drag drag = _drag;
             _drag = Drag.None;
             if (drag == Drag.New)
@@ -312,6 +372,23 @@ namespace VietDang.VTool.Wpf
             else if (drag == Drag.Move || drag == Drag.Resize)
             {
                 if (_sel.Width < 5 || _sel.Height < 5) Change(_dragSel);
+            }
+            else if (drag == Drag.Place)
+            {
+                Mark placed = _tool == DrawTool.Number
+                    ? new Mark { Tool = DrawTool.Number, Text = NextNumber().ToString(), Color = _color, Size = Math.Min(200, 24 + _size * 2) }
+                    : new Mark { Tool = DrawTool.Emoji, Text = _emoji, Size = Math.Min(320, 32 + _size * 2) };
+                placed.Points.Add(_down);
+                Add(placed);
+                _picked = placed;
+                InvalidateEmoji(placed);
+            }
+            else if (drag == Drag.Emoji)
+            {
+                Mark now = _picked.Snapshot();
+                if (now.Size != _before.Size || now.Angle != _before.Angle || now.Points[0] != _before.Points[0])
+                    _undo.Push(new KeyValuePair<int, Mark>(-2, _before));
+                _before = null;
             }
             else if (drag == Drag.Draw)
             {
@@ -326,6 +403,7 @@ namespace VietDang.VTool.Wpf
         protected override void OnMouseDoubleClick(MouseEventArgs e)
         {
             base.OnMouseDoubleClick(e);
+            if (_ocrTimer != null) return;
             if (e.Button != MouseButtons.Left) return;
             if (!_adjusting)
             {
@@ -333,16 +411,15 @@ namespace VietDang.VTool.Wpf
                 _drag = Drag.None;
                 Change(MonitorAt(e.Location));
                 StartAdjusting();
-                return;
             }
-            if (_typing || !_sel.Contains(e.Location) || _tool == DrawTool.Text) return;
-            foreach (ToolButton b in _buttons) if (b.Bounds.Contains(e.Location)) return;
-            Finish();
+            // Once a region is chosen, a double click does nothing special: quick repeated clicks while adjusting or
+            // placing must never copy, close or start recording by accident. Enter or the bar's buttons do that.
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
+            if (_ocrTimer != null) return;
             if (_adjusting && !_record) SetSize(_size + (e.Delta > 0 ? 1 : -1));
         }
 
@@ -377,6 +454,8 @@ namespace VietDang.VTool.Wpf
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (_ocrTimer != null) { if (e.KeyCode == Keys.Escape) Close(); return; }
+            if (_sizeBox != null) return; // the size box handles its own keys
             if (_typing)
             {
                 if (e.KeyCode == Keys.Escape) { _active = null; _typing = false; }
@@ -394,6 +473,13 @@ namespace VietDang.VTool.Wpf
             else if (e.KeyCode == Keys.Enter) Finish();
             else if (_record) return;
             else if (e.Control && e.KeyCode == Keys.Z) Undo();
+            else if (e.KeyCode == Keys.Delete && _picked != null)
+            {
+                int index = _marks.IndexOf(_picked);
+                if (index >= 0) { _undo.Push(new KeyValuePair<int, Mark>(index, _picked)); _marks.RemoveAt(index); }
+                InvalidateEmoji(_picked);
+                _picked = null;
+            }
             else if (e.Control && e.KeyCode == Keys.C) CopyAndClose();
             else if (e.Control && e.KeyCode == Keys.S) SaveAndClose();
         }
@@ -416,8 +502,264 @@ namespace VietDang.VTool.Wpf
             return edges;
         }
 
+        // ---- emoji ----------------------------------------------------------------------------------------
+        // A placed emoji stays an object: click it to show its frame, drag inside to move, a corner to resize
+        // (it keeps its centre and proportions), the round handle above to rotate (Shift: 15° steps), Delete to remove.
+        private const int FramePad = 4, RotateGap = 22;
+
+        // p in the emoji's own unrotated coordinates, centre at (0, 0).
+        private static PointF Local(Mark m, PointF p)
+        {
+            double a = -m.Angle * Math.PI / 180, dx = p.X - m.Points[0].X, dy = p.Y - m.Points[0].Y;
+            return new PointF((float)(dx * Math.Cos(a) - dy * Math.Sin(a)), (float)(dx * Math.Sin(a) + dy * Math.Cos(a)));
+        }
+
+        private Mark HitEmoji(Point p, out Part part)
+        {
+            part = Part.None;
+            if (_picked != null && _marks.Contains(_picked))
+            {
+                PointF l = Local(_picked, p);
+                float half = _picked.Size / 2f + FramePad;
+                if (Math.Abs(l.X) <= 11 && Math.Abs(l.Y + half + RotateGap) <= 11) { part = Part.Rotate; return _picked; }
+                if (Math.Abs(Math.Abs(l.X) - half) <= 8 && Math.Abs(Math.Abs(l.Y) - half) <= 8) { part = Part.Corner; return _picked; }
+            }
+            for (int i = _marks.Count - 1; i >= 0; i--)
+            {
+                Mark m = _marks[i];
+                if (m.Tool != DrawTool.Emoji && m.Tool != DrawTool.Number) continue;
+                PointF l = Local(m, p);
+                if (Math.Abs(l.X) <= m.Size / 2f + FramePad && Math.Abs(l.Y) <= m.Size / 2f + FramePad) { part = Part.Body; return m; }
+            }
+            return null;
+        }
+
+        private void BeginEmojiDrag(Mark m, Part part, Point p)
+        {
+            if (_picked != null) InvalidateEmoji(_picked);
+            _picked = m;
+            _part = part;
+            _before = m.Snapshot();
+            _grab = new PointF(m.Points[0].X - p.X, m.Points[0].Y - p.Y);
+            _drag = Drag.Emoji;
+            InvalidateEmoji(m);
+        }
+
+        private void DragEmoji(Point p)
+        {
+            Mark m = _picked;
+            InvalidateEmoji(m);
+            if (_part == Part.Body) m.Points[0] = new Point((int)Math.Round(p.X + _grab.X), (int)Math.Round(p.Y + _grab.Y));
+            else if (_part == Part.Corner)
+            {
+                PointF l = Local(m, p);
+                m.Size = (int)Math.Max(16, Math.Min(1000, 2 * (Math.Max(Math.Abs(l.X), Math.Abs(l.Y)) - FramePad)));
+            }
+            else
+            {
+                double angle = Math.Atan2(p.Y - m.Points[0].Y, p.X - m.Points[0].X) * 180 / Math.PI + 90;
+                if ((ModifierKeys & Keys.Shift) != 0) angle = Math.Round(angle / 15) * 15;
+                m.Angle = (float)((angle % 360 + 360) % 360);
+            }
+            InvalidateEmoji(m);
+        }
+
+        // Emoji and numbered markers are objects: placed with a click, then moved, resized and rotated alike.
+        private bool ObjectTool { get { return _tool == DrawTool.Emoji || _tool == DrawTool.Number; } }
+
+        // Markers count on from the highest number on the picture, so deleting or undoing the last one reuses it.
+        private int NextNumber()
+        {
+            int max = 0, n;
+            foreach (Mark m in _marks) if (m.Tool == DrawTool.Number && int.TryParse(m.Text, out n)) max = Math.Max(max, n);
+            return max + 1;
+        }
+
+        // A filled disc in the chosen colour with a white rim and the number in white (dark on light colours).
+        private void DrawNumber(Graphics g, Mark m)
+        {
+            GraphicsState state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TranslateTransform(m.Points[0].X, m.Points[0].Y);
+            g.RotateTransform(m.Angle);
+            float r = m.Size / 2f, rim = Math.Max(2f, m.Size / 14f);
+            using (var shadow = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) g.FillEllipse(shadow, -r, -r + rim, 2 * r, 2 * r);
+            g.FillEllipse(Brushes.White, -r, -r, 2 * r, 2 * r);
+            using (var fill = new SolidBrush(m.Color)) g.FillEllipse(fill, -r + rim, -r + rim, 2 * (r - rim), 2 * (r - rim));
+            bool light = m.Color.R * 0.299 + m.Color.G * 0.587 + m.Color.B * 0.114 > 170;
+            float fontSize = m.Size * (m.Text.Length > 2 ? 0.38f : m.Text.Length > 1 ? 0.46f : 0.56f);
+            using (var font = new Font("Segoe UI", Math.Max(6f, fontSize), FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var text = new SolidBrush(light ? Color.FromArgb(22, 21, 27) : Color.White))
+            using (var centre = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                g.DrawString(m.Text, font, text, new RectangleF(-r, -r, 2 * r, 2 * r), centre);
+            g.Restore(state);
+        }
+
+        // The resize arrow points along the corner's diagonal, wherever the (rotated) corner is.
+        private static Cursor CornerCursor(Mark m, Point p)
+        {
+            PointF l = Local(m, p);
+            double angle = Math.Atan2(Math.Sign(l.Y), Math.Sign(l.X)) * 180 / Math.PI + m.Angle;
+            int step = (int)Math.Round(((angle % 180) + 180) % 180 / 45) % 4; // 0 = ↔, 1 = ↘↖, 2 = ↕, 3 = ↙↗
+            return step == 0 ? Cursors.SizeWE : step == 1 ? Cursors.SizeNWSE : step == 2 ? Cursors.SizeNS : Cursors.SizeNESW;
+        }
+
+        private Cursor EmojiCursor()
+        {
+            if (_emojiCursorFor == _emoji) return _emojiCursor;
+            if (_emojiCursor != null) { _emojiCursor.Dispose(); DestroyIcon(_emojiCursorIcon); }
+            int size = Math.Max(32, SystemInformation.CursorSize.Width);
+            using (var image = new Bitmap(size, size, PixelFormat.Format32bppArgb))
+            {
+                using (Graphics g = Graphics.FromImage(image))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(EmojiRenderer.Get(_emoji, 64), 0, 0, size, size);
+                }
+                _emojiCursorIcon = image.GetHicon(); // an icon's hotspot is its centre: the emoji lands where it shows
+            }
+            _emojiCursor = new Cursor(_emojiCursorIcon);
+            _emojiCursorFor = _emoji;
+            return _emojiCursor;
+        }
+
+        private void InvalidateEmoji(Mark m)
+        {
+            int r = (int)((m.Size / 2f + FramePad + RotateGap + 12) * 1.42f);
+            Invalidate(new Rectangle(m.Points[0].X - r, m.Points[0].Y - r, 2 * r, 2 * r));
+        }
+
+        // Edit frame (only on screen, never in the saved image): dashed square, corner handles, rotate handle.
+        private void DrawEmojiFrame(Graphics g, Mark m)
+        {
+            if (!_marks.Contains(m)) return;
+            GraphicsState state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TranslateTransform(m.Points[0].X, m.Points[0].Y);
+            g.RotateTransform(m.Angle);
+            float half = m.Size / 2f + FramePad;
+            using (var dark = new Pen(Color.FromArgb(150, 0, 0, 0), 3)) g.DrawRectangle(dark, -half, -half, 2 * half, 2 * half);
+            using (var dash = new Pen(Color.White, 1.5f) { DashPattern = new[] { 4f, 3f } }) g.DrawRectangle(dash, -half, -half, 2 * half, 2 * half);
+            using (var line = new Pen(Accent, 1.5f)) g.DrawLine(line, 0, -half, 0, -half - RotateGap);
+            foreach (PointF c in new[] { new PointF(-half, -half), new PointF(half, -half), new PointF(-half, half), new PointF(half, half) })
+            {
+                g.FillRectangle(Brushes.White, c.X - 4, c.Y - 4, 8, 8);
+                using (var edge = new Pen(Accent)) g.DrawRectangle(edge, c.X - 4, c.Y - 4, 8, 8);
+            }
+            // Rotate handle: just a circular arrow (open at the lower left, head at the top pointing left),
+            // drawn over a soft dark edge so it shows on light and dark pictures alike.
+            float cy = -half - RotateGap;
+            const float radius = 7f, start = 180f, sweep = -290f;
+            double end = (start + sweep) * Math.PI / 180;
+            var tip = new PointF((float)(radius * Math.Cos(end)), cy + (float)(radius * Math.Sin(end)));
+            double dir = Math.Atan2(-Math.Cos(end), Math.Sin(end)); // travel direction at the end of the arc
+            Func<double, PointF> barb = a => new PointF(tip.X - (float)(4.5 * Math.Cos(dir + a)), tip.Y - (float)(4.5 * Math.Sin(dir + a)));
+            foreach (Pen pen in new[] { new Pen(Color.FromArgb(140, 0, 0, 0), 4f), new Pen(Color.White, 2f) })
+                using (pen)
+                {
+                    pen.StartCap = pen.EndCap = LineCap.Round;
+                    pen.LineJoin = LineJoin.Round;
+                    g.DrawArc(pen, -radius, cy - radius, radius * 2, radius * 2, start, sweep);
+                    g.DrawLines(pen, new[] { barb(0.75), tip, barb(-0.75) });
+                }            g.Restore(state);
+        }
+
+        // The emoji button picks the tool and opens the grid above the bar; a pick also changes the selected emoji.
+        private void ToggleEmojiPicker()
+        {
+            Rectangle button = _hover != null ? _hover.Bounds : _bar;
+            Rectangle area = Screen.FromRectangle(RectangleToScreen(_bar)).Bounds;
+            _emojiPicker = new EmojiPicker(_emoji) { Owner = this };
+            Point at = PointToScreen(new Point(button.X + button.Width / 2 - _emojiPicker.Width / 2, _bar.Y - _emojiPicker.Height - 8));
+            if (at.Y < area.Top) at.Y = PointToScreen(new Point(0, _bar.Bottom + 8)).Y;
+            at.X = Math.Max(area.Left + 4, Math.Min(area.Right - _emojiPicker.Width - 4, at.X));
+            _emojiPicker.Location = at;
+            _emojiPicker.Picked += e =>
+            {
+                // A new pick is for the next emoji placed; the ones already on the picture stay as they are.
+                _emoji = e;
+                if (_picked != null) { InvalidateEmoji(_picked); _picked = null; }
+                Invalidate(Rectangle.Inflate(_bar, 2, 2));
+            };
+            _emojiPicker.FormClosed += (s, e) => { _emojiPicker = null; _emojiPickerClosedAt = Environment.TickCount; Invalidate(Rectangle.Inflate(_bar, 2, 2)); };
+            _emojiPicker.Show();
+        }
+
+        // ---- exact size -----------------------------------------------------------------------------------
+        // The "W × H" label above the region is clickable: type an exact size such as 1280 x 720, Enter to apply,
+        // Esc to keep the old one. The region keeps its top-left corner unless it would leave the screen.
+        private TextBox _sizeBox;
+
+        private string SizeText() { return _sel.Width + " × " + _sel.Height + (_adjusting ? "  ✎" : ""); }
+
+        private Rectangle SizeLabel()
+        {
+            if (_sel.IsEmpty) return Rectangle.Empty;
+            Size size = TextRenderer.MeasureText(SizeText(), _labelFont);
+            return new Rectangle(_sel.X, _sel.Y >= 26 ? _sel.Y - 24 : _sel.Y + 4, size.Width + 12, size.Height + 6);
+        }
+
+        private void EditSize()
+        {
+            Rectangle at = SizeLabel();
+            _sizeBox = new TextBox
+            {
+                Text = _sel.Width + " x " + _sel.Height, Font = _labelFont, BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Color.FromArgb(30, 30, 34), ForeColor = Color.White, Bounds = new Rectangle(at.X, at.Y, 110, at.Height),
+                AccessibleName = "Kích thước vùng chọn (rộng x cao)"
+            };
+            _sizeBox.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; EndSizeEdit(true); }
+                else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; EndSizeEdit(false); }
+            };
+            _sizeBox.LostFocus += (s, e) => EndSizeEdit(true);
+            Controls.Add(_sizeBox);
+            _sizeBox.Focus();
+            _sizeBox.SelectAll();
+            Invalidate(Rectangle.Inflate(at, 60, 4));
+        }
+
+        private void EndSizeEdit(bool apply)
+        {
+            TextBox box = _sizeBox;
+            if (box == null) return;
+            _sizeBox = null;
+            Size size;
+            if (apply && TryParseSize(box.Text, out size))
+            {
+                var next = new Rectangle(_sel.Location, size);
+                next.X = Math.Max(0, Math.Min(ClientSize.Width - next.Width, next.X));
+                next.Y = Math.Max(0, Math.Min(ClientSize.Height - next.Height, next.Y));
+                Change(next);
+            }
+            Controls.Remove(box);
+            box.Dispose();
+            Focus();
+            Invalidate(Rectangle.Inflate(SizeLabel(), 60, 4));
+        }
+
+        // "1280 x 720", "1280×720", "1280*720", "1280,720" or "1280 720"; at least 5 px, at most the whole screen.
+        internal static bool TryParseSize(string text, out Size size)
+        {
+            size = Size.Empty;
+            Match m = Regex.Match(text ?? "", @"^\s*(\d{1,5})\s*[x×X\*,\s]\s*(\d{1,5})\s*$");
+            if (!m.Success) return false;
+            Rectangle screen = SystemInformation.VirtualScreen;
+            size = new Size(Math.Max(5, Math.Min(screen.Width, int.Parse(m.Groups[1].Value))), Math.Max(5, Math.Min(screen.Height, int.Parse(m.Groups[2].Value))));
+            return true;
+        }
+
         private Cursor CursorAt(Point p)
         {
+            if (!_record && (_tool == null || ObjectTool))
+            {
+                Part part;
+                Mark hit = HitEmoji(p, out part);
+                if (hit != null) return part == Part.Rotate ? Cursors.Hand : part == Part.Corner ? CornerCursor(hit, p) : Cursors.SizeAll;
+                if (_tool == DrawTool.Emoji && _sel.Contains(p)) return EmojiCursor();
+            }
+            if (_adjusting && SizeLabel().Contains(p)) return Cursors.Hand;
             switch (EdgesAt(p))
             {
                 case EdgeL | EdgeT: case EdgeR | EdgeB: return Cursors.SizeNWSE;
@@ -474,8 +816,20 @@ namespace VietDang.VTool.Wpf
         {
             if (_undo.Count == 0) return;
             KeyValuePair<int, Mark> step = _undo.Pop();
-            if (step.Key < 0) _marks.Remove(step.Value);
+            if (step.Key == -2)
+            {
+                Mark target = step.Value.Origin;
+                InvalidateEmoji(target);
+                target.Points.Clear();
+                target.Points.AddRange(step.Value.Points);
+                target.Size = step.Value.Size;
+                target.Angle = step.Value.Angle;
+                target.Text = step.Value.Text;
+                InvalidateEmoji(target);
+            }
+            else if (step.Key < 0) _marks.Remove(step.Value);
             else _marks.Insert(Math.Min(step.Key, _marks.Count), step.Value);
+            if (_picked != null && !_marks.Contains(_picked)) _picked = null;
             InvalidateSelection();
         }
 
@@ -493,6 +847,7 @@ namespace VietDang.VTool.Wpf
 
         private Rectangle BoundsOf(Mark m)
         {
+            if (m.Tool == DrawTool.Emoji || m.Tool == DrawTool.Number) { int r = (int)(m.Size * 0.72f) + 2; return new Rectangle(m.Points[0].X - r, m.Points[0].Y - r, 2 * r, 2 * r); }
             if (m.Tool == DrawTool.Text) return new Rectangle(m.Points[0], TextRenderer.MeasureText(m.Text, TextFont(Effective(m))));
             int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
             foreach (Point p in m.Points) { minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y); maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y); }
@@ -521,7 +876,7 @@ namespace VietDang.VTool.Wpf
 
         private void Slide(ToolButton b, int x)
         {
-            double f = Math.Max(0, Math.Min(1, (x - (b.Bounds.X + 8)) / (double)(b.Bounds.Width - 48)));
+            double f = Math.Max(0, Math.Min(1, (x - (b.Bounds.X + 8 * _ui)) / (double)(b.Bounds.Width - 48 * _ui)));
             b.Set(b.Min + (int)Math.Round(f * (b.Max - b.Min)));
             Invalidate(Rectangle.Inflate(_bar, 2, 2));
         }
@@ -663,25 +1018,29 @@ namespace VietDang.VTool.Wpf
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             using (GraphicsPath shape = Rounded && !_record && Radius > 0 ? RoundedPath(_sel, Radius) : null)
             {
-                if (shape != null)
-                {
-                    // Corners outside the rounded shape look dimmed, as they will be cut away.
-                    using (var corners = new Region(_sel))
-                    {
-                        corners.Exclude(shape);
-                        g.SetClip(corners, CombineMode.Replace);
-                        g.DrawImage(_dimmed, _sel, _sel, GraphicsUnit.Pixel);
-                    }
-                    g.SetClip(shape);
-                }
-                else g.SetClip(_sel);
+                g.SetClip(_sel);
                 foreach (Mark m in _marks) Draw(g, m, false);
                 if (_active != null) Draw(g, _active, _typing);
+                g.ResetClip();
+                if (shape != null)
+                {
+                    // Corners outside the rounded shape look dimmed, as they will be cut away. Filled (anti-aliased)
+                    // rather than clipped: a clip region has hard pixel steps along the curve.
+                    using (var corners = new GraphicsPath(FillMode.Alternate))
+                    using (var dim = new TextureBrush(_dimmed))
+                    {
+                        corners.AddRectangle(_sel);
+                        corners.AddPath(shape, false);
+                        g.FillPath(dim, corners);
+                    }
+                }
+                if (_picked != null && (_tool == null || ObjectTool)) DrawEmojiFrame(g, _picked);
                 g.ResetClip();
             }
             g.SmoothingMode = SmoothingMode.None;
             using (var border = new Pen(Accent)) g.DrawRectangle(border, _sel.X, _sel.Y, _sel.Width - 1, _sel.Height - 1);
-            DrawLabel(g, _sel.Width + " × " + _sel.Height, new Point(_sel.X, _sel.Y >= 26 ? _sel.Y - 24 : _sel.Y + 4));
+            if (_ocrTimer != null) { DrawReading(g); return; }
+            if (_sizeBox == null) DrawLabel(g, SizeText(), SizeLabel().Location);
             if (!_adjusting) return;
             foreach (Point h in new[]
             {
@@ -696,12 +1055,98 @@ namespace VietDang.VTool.Wpf
             DrawToolbar(g);
         }
 
+        // ---- OCR --------------------------------------------------------------------------------------------
+        // The region stays on screen while the text is read, with a scan line and a progress bar; the overlay closes when done.
+        private void StartOcr()
+        {
+            if (_typing) CommitText();
+            _picked = null;
+            Bitmap picture = OcrImage = Render();
+            _ocrTimer = new Timer { Interval = 30 };
+            _ocrTimer.Tick += (s, e) =>
+            {
+                _ocrTick++;
+                int target = _ocrProgress;
+                if (target >= 0) _ocrShown += (target - _ocrShown) * 0.25f;
+                Invalidate(Rectangle.Union(Rectangle.Inflate(_sel, 2, 2), ReadingBox()));
+            };
+            _ocrTimer.Start();
+            Cursor = Cursors.AppStarting;
+            Invalidate(); // drops the toolbar and handles
+            System.Threading.Tasks.Task.Factory.StartNew(() =>
+            {
+                try
+                {
+                    string language;
+                    OcrText = TextRecognizer.Read(picture, out language, p => _ocrProgress = p);
+                    OcrLanguage = language;
+                }
+                catch (Exception ex) { OcrError = ex is System.Reflection.TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex; }
+                try { BeginInvoke(new Action(() => { OcrDone = true; _ocrShown = 100; Refresh(); Close(); })); }
+                catch (InvalidOperationException) { } // the user already left with Esc
+            });
+        }
+
+        private Rectangle ReadingBox()
+        {
+            var box = new Rectangle(0, 0, U(260), U(54));
+            box.X = _sel.X + (_sel.Width - box.Width) / 2;
+            box.Y = _sel.Y + (_sel.Height - box.Height) / 2;
+            box.X = Math.Max(8, Math.Min(box.X, ClientSize.Width - box.Width - 8));
+            box.Y = Math.Max(8, Math.Min(box.Y, ClientSize.Height - box.Height - 8));
+            return box;
+        }
+
+        private void DrawReading(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias; // the selection border before this turns smoothing off
+            // A soft band sweeping down the region, like a scanner.
+            if (_sel.Height > 8)
+            {
+                int band = Math.Min(60, _sel.Height / 2), y = _sel.Top + (_ocrTick * 6) % (_sel.Height + band) - band;
+                var glow = new Rectangle(_sel.X, y, _sel.Width, band);
+                g.SetClip(_sel);
+                using (var brush = new LinearGradientBrush(glow, Color.FromArgb(0, Accent), Color.FromArgb(90, Accent), LinearGradientMode.Vertical))
+                    g.FillRectangle(brush, glow.X, glow.Y + 1, glow.Width, glow.Height - 1);
+                using (var line = new Pen(Color.FromArgb(220, Accent), 2)) g.DrawLine(line, _sel.Left, y + band, _sel.Right, y + band);
+                g.ResetClip();
+            }
+            Rectangle box = ReadingBox();
+            using (GraphicsPath card = RoundedPath(box, U(10)))
+            using (var back = new SolidBrush(Color.FromArgb(235, 30, 30, 34))) g.FillPath(back, card);
+            bool known = _ocrProgress >= 0;
+            string text = "Đang đọc chữ…" + (known ? "  " + (int)Math.Round(_ocrShown) + "%" : "");
+            DrawText(g, text, _labelFont, new Rectangle(box.X, box.Y + U(8), box.Width, U(20)), true);
+            var track = new Rectangle(box.X + U(16), box.Bottom - U(16), box.Width - U(32), U(6));
+            using (GraphicsPath path = RoundedPath(track, U(3)))
+            using (var back = new SolidBrush(Color.FromArgb(70, 255, 255, 255))) g.FillPath(back, path);
+            // Windows OCR gives no progress: a segment slides back and forth instead.
+            int width = known ? (int)(track.Width * Math.Min(100, _ocrShown) / 100) : track.Width / 3;
+            int x = known ? track.X : track.X + (int)((track.Width - width) * (0.5 - 0.5 * Math.Cos(_ocrTick * 0.08)));
+            if (width >= track.Height)
+                using (GraphicsPath fill = RoundedPath(new Rectangle(x, track.Y, width, track.Height), track.Height / 2))
+                using (var bar = new SolidBrush(Accent)) g.FillPath(bar, fill);
+        }
+
         private void DrawLabel(Graphics g, string text, Point at)
         {
             Size size = TextRenderer.MeasureText(text, _labelFont);
             var box = new Rectangle(at.X, at.Y, size.Width + 12, size.Height + 6);
             using (var back = new SolidBrush(Color.FromArgb(220, 30, 30, 34))) g.FillRectangle(back, box);
-            TextRenderer.DrawText(g, text, _labelFont, box, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            DrawText(g, text, _labelFont, box, true);
+        }
+
+        // GDI+ anti-aliased text: GDI (TextRenderer) text on this buffer comes out jagged and ignores the toolbar's scaling.
+        private static void DrawText(Graphics g, string text, Font font, RectangleF r, bool centre)
+        {
+            System.Drawing.Text.TextRenderingHint hint = g.TextRenderingHint;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit; // hinted, like the WPF window's text
+            using (var format = new StringFormat(StringFormatFlags.NoWrap | StringFormatFlags.NoClip) { LineAlignment = StringAlignment.Center })
+            {
+                if (centre) format.Alignment = StringAlignment.Center;
+                g.DrawString(text, font, Brushes.White, r, format);
+            }
+            g.TextRenderingHint = hint;
         }
 
         private void Draw(Graphics g, Mark m, bool caret)
@@ -709,6 +1154,17 @@ namespace VietDang.VTool.Wpf
             List<Point> pts = m.Points;
             switch (m.Tool)
             {
+                case DrawTool.Number:
+                    DrawNumber(g, m);
+                    return;
+                case DrawTool.Emoji:
+                    GraphicsState state = g.Save();
+                    g.TranslateTransform(pts[0].X, pts[0].Y);
+                    g.RotateTransform(m.Angle);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(EmojiRenderer.Get(m.Text), -m.Size / 2f, -m.Size / 2f, m.Size, m.Size);
+                    g.Restore(state);
+                    return;
                 case DrawTool.Text:
                     // DrawString, not TextRenderer: GDI text ignores the transform that Render() uses to crop.
                     using (var brush = new SolidBrush(m.Color)) g.DrawString(m.Text + (caret ? "|" : ""), TextFont(Effective(m)), brush, pts[0]);
@@ -812,7 +1268,7 @@ namespace VietDang.VTool.Wpf
                     using (GraphicsPath path = RoundedPath(r, 7)) using (var fill = new SolidBrush(Color.FromArgb(229, 57, 53))) g.FillPath(fill, path);
                     g.FillEllipse(Brushes.White, r.X + 10, r.Y + 9, 10, 10);
                     using (var f = new Font("Segoe UI", 12f, FontStyle.Bold, GraphicsUnit.Pixel))
-                        TextRenderer.DrawText(g, "Ghi", f, new Rectangle(r.X + 24, r.Y, r.Width - 28, r.Height), Color.White, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+                        DrawText(g, "Ghi", f, new Rectangle(r.X + 24, r.Y, r.Width - 28, r.Height), true);
                 });
                 button("Đóng (Esc)", Close, () => false, (g, r) => DrawGlyph(g, "", r));
             }
@@ -833,8 +1289,30 @@ namespace VietDang.VTool.Wpf
                 {
                     using (var p = new Pen(Color.White, 1.5f)) g.DrawRectangle(p, r.X + 8, r.Y + 8, r.Width - 16, r.Height - 16);
                     using (var f = new Font("Segoe UI", 11f, FontStyle.Bold, GraphicsUnit.Pixel))
-                        TextRenderer.DrawText(g, "T", f, r, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                        DrawText(g, "T", f, r, true);
                 });
+                tool(DrawTool.Number, "Đánh số ①②③: bấm vào ảnh để đặt số tiếp theo; kéo, co giãn, xoay như emoji", (g, r) =>
+                {
+                    using (var p = new Pen(Color.White, 1.5f)) g.DrawEllipse(p, r.X + 6, r.Y + 6, r.Width - 12, r.Height - 12);
+                    using (var f = new Font("Segoe UI", 10f, FontStyle.Bold, GraphicsUnit.Pixel))
+                        DrawText(g, "1", f, r, true);
+                });
+                button("Emoji: chọn rồi bấm vào ảnh; kéo để di chuyển, kéo góc để co giãn, nút tròn để xoay, Delete để xóa",
+                    () =>
+                    {
+                        if (_emojiPicker != null) { _emojiPicker.Close(); return; }
+                        // The click that closed the picker (it closes when it loses focus) keeps the tool on.
+                        if (unchecked(Environment.TickCount - _emojiPickerClosedAt) < 300) return;
+                        if (_tool == DrawTool.Emoji) { _tool = null; return; } // second click: tool off
+                        _tool = DrawTool.Emoji;
+                        ToggleEmojiPicker();
+                    }, () => _tool == DrawTool.Emoji, (g, r) =>
+                    {
+                        InterpolationMode mode = g.InterpolationMode;
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(EmojiRenderer.Get("🙂", 64), r.X + 5, r.Y + 5, r.Width - 10, r.Height - 10);
+                        g.InterpolationMode = mode;
+                    });
                 tool(DrawTool.Mosaic, "Làm mờ (mosaic)", (g, r) =>
                 {
                     for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++)
@@ -860,11 +1338,24 @@ namespace VietDang.VTool.Wpf
                 separator();
                 button("Hoàn tác (Ctrl+Z)", Undo, () => false, (g, r) => DrawGlyph(g, "", r));
                 button("Lưu ảnh (Ctrl+S)", SaveAndClose, () => false, (g, r) => DrawGlyph(g, "", r));
-                button("Copy (Ctrl+C, Enter, nháy đúp)", CopyAndClose, () => false, (g, r) => DrawGlyph(g, "", r));
+                button("Lấy chữ trong vùng (OCR) và copy", () => StartOcr(), () => false, (g, r) =>
+                {
+                    using (var p = new Pen(Color.White, 1.5f))
+                    {
+                        int a = r.X + 7, b = r.Y + 7, c = r.Right - 7, d = r.Bottom - 7;
+                        g.DrawLines(p, new[] { new Point(a, b + 4), new Point(a, b), new Point(a + 4, b) });
+                        g.DrawLines(p, new[] { new Point(c - 4, b), new Point(c, b), new Point(c, b + 4) });
+                        g.DrawLines(p, new[] { new Point(a, d - 4), new Point(a, d), new Point(a + 4, d) });
+                        g.DrawLines(p, new[] { new Point(c - 4, d), new Point(c, d), new Point(c, d - 4) });
+                    }
+                    using (var f = new Font("Segoe UI", 10f, FontStyle.Bold, GraphicsUnit.Pixel))
+                        DrawText(g, "T", f, r, true);
+                });
+                button("Copy (Ctrl+C, Enter)", CopyAndClose, () => false, (g, r) => DrawGlyph(g, "", r));
                 button("Đóng (Esc)", Close, () => false, (g, r) => DrawGlyph(g, "", r));
             }
 
-            int width = x - Gap + Pad, height = Btn + Pad * 2;
+            int width = U(x - Gap + Pad), height = U(Btn + Pad * 2);
             Rectangle area = Screen.FromRectangle(new Rectangle(_sel.X + _origin.X, _sel.Y + _origin.Y, Math.Max(1, _sel.Width), Math.Max(1, _sel.Height))).Bounds;
             area.Offset(-_origin.X, -_origin.Y);
             int left = Math.Max(area.X + 4, Math.Min(_sel.Right - width, area.Right - width - 4));
@@ -872,7 +1363,12 @@ namespace VietDang.VTool.Wpf
                 : _sel.Y - 8 - height >= area.Y ? _sel.Y - 8 - height
                 : _sel.Bottom - height - 8;
             _bar = new Rectangle(left, top, width, height);
-            foreach (ToolButton b in _buttons) b.Bounds.Offset(left, top);
+            foreach (ToolButton b in _buttons)
+            {
+                Rectangle r = b.Bounds;
+                b.Logical = r.Size;
+                b.Bounds = new Rectangle(left + U(r.X), top + U(r.Y), U(r.Width), U(r.Height));
+            }
         }
 
         private void DrawSlider(Graphics g, Rectangle r, int value, int min, int max, string unit)
@@ -882,35 +1378,39 @@ namespace VietDang.VTool.Wpf
             using (var track = new Pen(Color.FromArgb(90, 255, 255, 255), 3)) g.DrawLine(track, x0, y, x1, y);
             using (var fill = new Pen(Accent, 3)) g.DrawLine(fill, x0, y, knob, y);
             g.FillEllipse(Brushes.White, knob - 6, y - 6, 12, 12);
-            TextRenderer.DrawText(g, value + unit, _labelFont, new Rectangle(x1 + 6, r.Y, r.Right - x1 - 6, r.Height),
-                Color.White, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+            DrawText(g, value + unit, _barFont, new Rectangle(x1 + 6, r.Y, r.Right - x1 - 6, r.Height), false);
         }
 
         private void DrawGlyph(Graphics g, string glyph, Rectangle r)
         {
-            TextRenderer.DrawText(g, glyph, _iconFont, r, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            DrawText(g, glyph, _iconFont, r, true);
         }
 
         private void DrawToolbar(Graphics g)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath path = RoundedPath(_bar, 10))
+            using (GraphicsPath path = RoundedPath(_bar, U(10)))
             using (var back = new SolidBrush(BarColor)) g.FillPath(back, path);
             ToolButton previous = null;
             foreach (ToolButton b in _buttons)
             {
                 bool active = b.Active();
                 if (active || (b == _hover && !b.Slider))
-                    using (GraphicsPath path = RoundedPath(b.Bounds, 7))
+                    using (GraphicsPath path = RoundedPath(b.Bounds, U(7)))
                     using (var fill = new SolidBrush(active ? Accent : ButtonHover)) g.FillPath(fill, path);
                 // A thin divider where the gap between two buttons is wider than usual.
                 if (previous != null && b.Bounds.X - previous.Bounds.Right > 4)
                     using (var line = new Pen(Color.FromArgb(80, 255, 255, 255)))
                     {
                         int mid = (previous.Bounds.Right + b.Bounds.X) / 2;
-                        g.DrawLine(line, mid, _bar.Y + 12, mid, _bar.Bottom - 12);
+                        g.DrawLine(line, mid, _bar.Y + U(12), mid, _bar.Bottom - U(12));
                     }
-                b.Icon(g, b.Bounds);
+                // Icons are drawn at their 96-DPI size, scaled as vectors so they stay sharp at any DPI.
+                GraphicsState state = g.Save();
+                g.TranslateTransform(b.Bounds.X, b.Bounds.Y);
+                g.ScaleTransform(b.Bounds.Width / (float)b.Logical.Width, b.Bounds.Height / (float)b.Logical.Height);
+                b.Icon(g, new Rectangle(Point.Empty, b.Logical));
+                g.Restore(state);
                 previous = b;
             }
             if (_hover != null) DrawLabel(g, _hover.Tip, _tipRect.Location);

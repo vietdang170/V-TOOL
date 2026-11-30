@@ -62,6 +62,15 @@ namespace VietDang.VTool
 
         internal void Stop() { _stop.Set(); }
 
+        // Pause keeps the same file open; the time spent paused is taken out of the timeline, so the video continues
+        // straight on from where it stopped: one MP4, no gap and no frozen frames, sound kept in step with picture.
+        private readonly object _pauseLock = new object();
+        private long _pausedTicks, _pauseStart = -1;
+        internal bool Paused { get { lock (_pauseLock) return _pauseStart >= 0; } }
+        internal void Pause() { lock (_pauseLock) if (_pauseStart < 0) _pauseStart = _clock.ElapsedTicks; }
+        internal void Resume() { lock (_pauseLock) if (_pauseStart >= 0) { _pausedTicks += _clock.ElapsedTicks - _pauseStart; _pauseStart = -1; } }
+        internal TimeSpan Elapsed { get { return TimeSpan.FromTicks(Now()); } } // recorded time, pauses left out
+
         internal void StopAndWait(int milliseconds) { Stop(); if (_thread != null) _thread.Join(milliseconds); }
 
         private void Run()
@@ -249,8 +258,10 @@ namespace VietDang.VTool
                     bool first = true;
                     while (true)
                     {
+                        if (Paused) { if (_stop.WaitOne(20)) return; continue; }
                         long wait = (next - Now()) / 10000;
                         if (_stop.WaitOne((int)Math.Max(0, wait))) return;
+                        if (Paused) continue;
                         // Stamp frames on the frame-rate grid so playback is even; a late frame skips the slots it missed.
                         long slot = Now() / Frame100ns;
                         next = (slot + 1) * Frame100ns;
@@ -294,7 +305,12 @@ namespace VietDang.VTool
             return candidate;
         }
 
-        private long Now() { return _clock.ElapsedTicks * 10000000L / Stopwatch.Frequency; }
+        private long Now()
+        {
+            long ticks;
+            lock (_pauseLock) ticks = (_pauseStart >= 0 ? _pauseStart : _clock.ElapsedTicks) - _pausedTicks;
+            return ticks * 10000000L / Stopwatch.Frequency;
+        }
 
         // ---- audio ----------------------------------------------------------------------------------------
         private void MixAudio(AudioSource mic, AudioSource speaker)
@@ -309,6 +325,13 @@ namespace VietDang.VTool
                 while (!last)
                 {
                     last = _stop.WaitOne(10);
+                    if (Paused && !last)
+                    {
+                        // Sound captured while paused is thrown away, so it does not leak into the next part.
+                        if (mic != null) { mic.Poll(); mic.MixInto(mix, 0, 0); }
+                        if (speaker != null) { speaker.Poll(); speaker.MixInto(mix, 0, 0); }
+                        continue;
+                    }
                     if (mic != null) mic.Poll();
                     if (speaker != null) speaker.Poll();
                     long target = Now() * AudioSource.Rate / 10000000L - (last ? 0 : Latency);

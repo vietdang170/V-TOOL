@@ -13,6 +13,31 @@ using System.Windows.Forms;
 // handles glide to a new spot in .55 s with a springy overshoot and plump up while pressed.
 namespace VietDang.VTool.Wpf
 {
+    // Rounded corners for the small popups. A window Region cuts its corners pixel by pixel, which looks jagged;
+    // Windows 11 draws rounded window corners itself, smoothed, with a thin border. Older Windows keep the Region.
+    internal static class WindowCorners
+    {
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        internal static void Round(Form form, int fallbackRadius)
+        {
+            int round = 2, border = 0x003A3A40; // DWMWCP_ROUND; COLORREF 0x00BBGGRR of a soft grey edge
+            if (DwmSetWindowAttribute(form.Handle, 33, ref round, 4) == 0)
+            {
+                DwmSetWindowAttribute(form.Handle, 34, ref border, 4); // DWMWA_BORDER_COLOR
+                return;
+            }
+            var path = new GraphicsPath();
+            int d = fallbackRadius * 2, w = form.Width, h = form.Height;
+            path.AddArc(0, 0, d, d, 180, 90);
+            path.AddArc(w - d, 0, d, d, 270, 90);
+            path.AddArc(w - d, h - d, d, d, 0, 90);
+            path.AddArc(0, h - d, d, d, 90, 90);
+            path.CloseFigure();
+            form.Region = new Region(path);
+        }
+    }
+
     internal sealed class ColorPicker : Form
     {
         // The overlay is always dark, so the prompt's dark token values are used, mapped onto the toolbar's colours.
@@ -61,7 +86,7 @@ namespace VietDang.VTool.Wpf
             ClientSize = new Size(284, 242);
             Text = "Chọn màu";
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            using (GraphicsPath card = Rounded(new Rectangle(0, 0, 284, 242), 20)) Region = new Region(card);
+
 
             _hex.BorderStyle = BorderStyle.None;
             _hex.BackColor = Surface2;
@@ -93,6 +118,8 @@ namespace VietDang.VTool.Wpf
             for (int i = 0; i < 4; i++) { _ringOpacity[i].Jump(_ringOpacity[i].Target); _ringScale[i].Jump(_ringScale[i].Target); }
             _textDark.Jump(_textDark.Target);
         }
+
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); WindowCorners.Round(this, 20); }
 
         protected override void OnShown(EventArgs e) { base.OnShown(e); ActiveControl = null; Activate(); }
         protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); Close(); } // a click anywhere else closes it
@@ -311,8 +338,7 @@ namespace VietDang.VTool.Wpf
             double now = Now();
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            using (GraphicsPath card = Rounded(new Rectangle(0, 0, Width - 1, Height - 1), 20))
-            using (var pen = new Pen(Line)) g.DrawPath(pen, card);
+
 
             if (_square == null || _squareHue != _h) BuildSquare();
             if (_hueBar == null) BuildHueBar();

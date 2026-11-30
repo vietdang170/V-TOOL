@@ -1,13 +1,16 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -41,7 +44,6 @@ namespace VietDang.VTool.Wpf
         private ScreenRecorder _recorder;
         private RecordFrame _frame;
         private string _recordPath;
-        private DateTime _recordStart;
 
         internal CapturePage(Window owner)
         {
@@ -71,7 +73,7 @@ namespace VietDang.VTool.Wpf
                 "Kéo chuột chọn vùng, nháy đúp để lấy cả màn hình; kéo ô vuông ở cạnh để chỉnh, chuột phải để chọn lại.",
                 "Vẽ bút, đường thẳng, mũi tên, khung, bút dạ quang, chữ, làm mờ; tẩy và hoàn tác (Ctrl+Z).",
                 "Chọn màu, độ dày 1–80 px và bo góc ảnh ngay trên thanh công cụ.",
-                "Enter, Ctrl+C hoặc nháy đúp để copy; Ctrl+S để lưu; Esc để thoát."
+                "Enter hoặc Ctrl+C để copy; Ctrl+S để lưu; Esc để thoát."
             }));
             actions.Children.Add(Section("Ghi hình", new[]
             {
@@ -94,6 +96,17 @@ namespace VietDang.VTool.Wpf
             changeBtn.HorizontalAlignment = HorizontalAlignment.Left;
             changeBtn.Click += (s, e) => PickFolder();
             keys.Children.Add(changeBtn);
+            // The Vietnamese OCR engine lives in the app's data folder once downloaded; this gives the space back.
+            var removeOcr = Ui.MakeButton("Xóa bộ đọc chữ tiếng Việt (" + TextRecognizer.DownloadSize + ")", Glyph.Delete, "DangerButton", 34);
+            removeOcr.HorizontalAlignment = HorizontalAlignment.Left;
+            removeOcr.Margin = new Thickness(0, 12, 0, 0);
+            removeOcr.Click += (s, e) =>
+            {
+                try { TextRecognizer.DeleteTesseract(); removeOcr.Visibility = Visibility.Collapsed; }
+                catch (Exception ex) { Ui.Alert(_owner, ex.Message, "Lấy chữ (OCR)", "error"); }
+            };
+            IsVisibleChanged += (s, e) => removeOcr.Visibility = TextRecognizer.TesseractReady ? Visibility.Visible : Visibility.Collapsed;
+            keys.Children.Add(removeOcr);
             var keyCard = Ui.MakeTitledCard(Glyph.Keyboard, "Phím tắt và thư mục lưu", keys, null, null, null, new Thickness(16, 12, 16, 14));
 
             var mid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
@@ -218,6 +231,8 @@ namespace VietDang.VTool.Wpf
                     using (var overlay = new CaptureOverlay(false) { SaveFolder = _folder, Rounded = _rounded, CornerRadius = _cornerRadius, PenColor = D.Color.FromArgb(_penColor), PenSize = _penSize })
                     {
                         overlay.ShowDialog();
+                        // Esc while reading leaves the image to the still-running OCR thread (and then the GC).
+                        if (overlay.OcrDone) ShowOcrResult(overlay);
                         _rounded = overlay.Rounded;
                         _cornerRadius = overlay.CornerRadius;
                         _penColor = overlay.PenColor.ToArgb();
@@ -262,8 +277,7 @@ namespace VietDang.VTool.Wpf
                         Cursor = _options.Cursor, Mic = _options.Mic, Speaker = _options.Speaker, MicId = _options.MicId, SpeakerId = _options.SpeakerId
                     });
                     _recorder.Finished += () => Dispatcher.BeginInvoke(new Action(() => RecordingFinished(hide)));
-                    _frame = new RecordFrame(_recorder.Area, () => { if (_recorder != null) _recorder.Stop(); });
-                    _recordStart = DateTime.Now;
+                    _frame = new RecordFrame(_recorder.Area, () => { if (_recorder != null) _recorder.Stop(); }, TogglePause);
                     _recorder.Start();
                     _clock.Start();
                     UpdateRecordingUi();
@@ -276,6 +290,102 @@ namespace VietDang.VTool.Wpf
                     Ui.Alert(_owner, "Không bắt đầu ghi hình được:\n" + ex.Message, "Ghi hình", "error");
                 }
             });
+        }
+
+        // The overlay reads the text while showing progress; the result is copied and shown so it can be checked or edited.
+        // Vietnamese needs Tesseract, downloaded once on request; until then Windows' OCR is used and the dialog offers it.
+        private void ShowOcrResult(CaptureOverlay overlay)
+        {
+            if (overlay.OcrError != null)
+            {
+                overlay.OcrImage.Dispose();
+                Ui.Alert(_owner, "Không lấy được chữ:\n" + overlay.OcrError.Message, "Lấy chữ (OCR)", "error");
+                return;
+            }
+            if (overlay.OcrText.Length > 0) { try { Clipboard.SetText(overlay.OcrText); } catch (Exception) { } }
+            ShowText(overlay.OcrText, overlay.OcrLanguage, overlay.OcrImage);
+        }
+
+        private void ShowText(string text, string language, D.Bitmap picture)
+        {
+            Window dialog = Ui.CreateDialogWindow(_owner, "Chữ trong ảnh", 560);
+            dialog.Topmost = true;
+            dialog.Closed += (s, e) => picture.Dispose();
+            var stack = new StackPanel { Margin = new Thickness(18) };
+            var status = new TextBlock { Foreground = Ui.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
+            var box = new TextBox
+            {
+                Text = text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 220, Padding = new Thickness(8),
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontSize = 13.5
+            };
+            AutomationProperties.SetName(box, "Chữ nhận dạng được");
+            Action<string> showStatus = t => status.Text = t.Length == 0 ? "Không tìm thấy chữ nào trong vùng chọn." : "Đã copy vào clipboard. Bạn có thể sửa ở dưới rồi copy lại.";
+            showStatus(text);
+            stack.Children.Add(status);
+            stack.Children.Add(box);
+
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+            if (language != "vi")
+            {
+                // Windows' OCR has no Vietnamese model: offer the one-time Tesseract download right here.
+                var hint = new TextBlock { Foreground = Ui.Amber, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
+                hint.Text = TextRecognizer.TesseractReady
+                    ? "Không chạy được bộ đọc tiếng Việt (máy có thể thiếu Microsoft Visual C++ 2015–2022), nên đang dùng bộ của Windows: chữ có dấu có thể sai."
+                    : "Bộ đọc chữ của Windows không có tiếng Việt nên chữ có dấu có thể sai. Tải bộ đọc tiếng Việt Tesseract (khoảng " + TextRecognizer.DownloadSize
+                      + ", một lần, từ nuget.org và github.com) để đọc đúng dấu. Đọc hoàn toàn trên máy, ảnh không gửi đi đâu.";
+                stack.Children.Add(hint);
+                if (!TextRecognizer.TesseractReady)
+                {
+                    var get = Ui.MakeButton("Tải bộ đọc tiếng Việt", Glyph.Download, "SuccessButton", 34);
+                    get.Margin = new Thickness(0, 0, 8, 0);
+                    get.Click += (s, e) =>
+                    {
+                        get.IsEnabled = false;
+                        Task.Factory.StartNew(() =>
+                        {
+                            TextRecognizer.DownloadTesseract(t => Dispatcher.BeginInvoke(new Action(() => hint.Text = t)));
+                            string again;
+                            string result = TextRecognizer.Read(picture, out again);
+                            return result;
+                        }).ContinueWith(task =>
+                        {
+                            if (task.IsFaulted)
+                            {
+                                get.IsEnabled = true;
+                                hint.Text = "Chưa tải được bộ đọc tiếng Việt: " + task.Exception.GetBaseException().Message
+                                    + " Chữ ở trên vẫn đọc bằng bộ của Windows. Hãy bấm thử lại sau; nếu vẫn lỗi, cập nhật V-TOOL lên bản mới.";
+                                return;
+                            }
+                            box.Text = task.Result;
+                            showStatus(task.Result);
+                            if (task.Result.Length > 0) { try { Clipboard.SetText(task.Result); } catch (Exception) { } }
+                            hint.Text = "Đã tải xong bộ đọc tiếng Việt và đọc lại ảnh. Từ giờ V-TOOL dùng bộ này.";
+                            hint.Foreground = Ui.Green;
+                            get.Visibility = Visibility.Collapsed;
+                        }, TaskScheduler.FromCurrentSynchronizationContext());
+                    };
+                    buttons.Children.Add(get);
+                }
+            }
+            var copy = Ui.MakeButton("Copy", Glyph.Copy, "PrimaryButton", 34, 96);
+            var close = Ui.MakeButton("Đóng", null, "SecondaryButton", 34, 96);
+            copy.Margin = new Thickness(0, 0, 8, 0);
+            copy.Click += (s, e) => { try { Clipboard.SetText(box.Text); } catch (Exception) { } };
+            close.IsCancel = true;
+            close.Click += (s, e) => dialog.Close();
+            buttons.Children.Add(copy);
+            buttons.Children.Add(close);
+            stack.Children.Add(buttons);
+            dialog.Content = stack;
+            dialog.Show();
+            dialog.Activate();
+        }
+
+        private void TogglePause()
+        {
+            if (_recorder == null) return;
+            if (_recorder.Paused) _recorder.Resume(); else _recorder.Pause();
+            UpdateRecordingUi();
         }
 
         private void RecordingFinished(bool showWindow)
@@ -302,11 +412,12 @@ namespace VietDang.VTool.Wpf
         private void UpdateRecordingUi()
         {
             bool recording = _recorder != null;
-            string elapsed = recording ? (DateTime.Now - _recordStart).ToString(@"mm\:ss") : "";
-            _recordTitle.Text = recording ? "Dừng ghi hình  " + elapsed : "Ghi hình MP4";
+            string elapsed = recording ? _recorder.Elapsed.ToString(@"mm\:ss") : "";
+            bool paused = recording && _recorder.Paused;
+            _recordTitle.Text = recording ? (paused ? "Đang tạm dừng  " : "Dừng ghi hình  ") + elapsed : "Ghi hình MP4";
             _recordIcon.Text = recording ? Glyph.Stop : "\uE714";
             _recordBtn.Style = (Style)Ui.Resources[recording ? "DangerSolidButton" : "SuccessButton"];
-            if (_frame != null) _frame.SetTime(elapsed);
+            if (_frame != null) _frame.SetTime(elapsed, paused);
         }
 
         private void CaptureKey(KeyEventArgs e, bool capture)
@@ -374,6 +485,7 @@ namespace VietDang.VTool.Wpf
                     _rounded = Convert.ToInt32(key.GetValue("CaptureRounded", 0)) == 1;
                     _cornerRadius = Math.Max(4, Math.Min(60, Convert.ToInt32(key.GetValue("CaptureRadius", 16))));
                     _penSize = Convert.ToInt32(key.GetValue("CapturePenSize", 4));
+                    EmojiPicker.LoadRecent(key.GetValue("EmojiRecent", "") as string);
                     _penColor = Convert.ToInt32(key.GetValue("CapturePenColor", _penColor)) | unchecked((int)0xFF000000);
                     _options.Cursor = Convert.ToInt32(key.GetValue("RecordCursor", 1)) == 1;
                     _options.Mic = Convert.ToInt32(key.GetValue("RecordMic", 0)) == 1;
@@ -400,6 +512,7 @@ namespace VietDang.VTool.Wpf
                     key.SetValue("CaptureRounded", _rounded ? 1 : 0, RegistryValueKind.DWord);
                     key.SetValue("CaptureRadius", _cornerRadius, RegistryValueKind.DWord);
                     key.SetValue("CapturePenSize", _penSize, RegistryValueKind.DWord);
+                    key.SetValue("EmojiRecent", EmojiPicker.RecentText, RegistryValueKind.String);
                     key.SetValue("CapturePenColor", _penColor, RegistryValueKind.DWord);
                     key.SetValue("RecordCursor", _options.Cursor ? 1 : 0, RegistryValueKind.DWord);
                     key.SetValue("RecordMic", _options.Mic ? 1 : 0, RegistryValueKind.DWord);
@@ -426,10 +539,86 @@ namespace VietDang.VTool.Wpf
 
         // Selects the file in Explorer. Unlike starting explorer.exe /select (a new process, ~1 s, always a new window),
         // the shell call reuses a window already showing that folder. A short STA thread keeps the UI responsive.
+        // Windows 11's Media Player fails with 0x80070323 ("can't access local storage": its oplock on the file was
+        // broken) when Explorer opens the new video for its thumbnail and details at the moment the player opens it.
+        // Asking the shell for both first fills its caches, so Explorer has no reason to touch the file afterwards.
+        [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellItemImageFactory { [PreserveSig] int GetImage(D.Size size, int flags, out IntPtr bitmap); }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid id, out IShellItemImageFactory item);
+        [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr handle);
+
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+
+        // An Explorer window already showing the folder (even minimised, even the Desktop folder, which the
+        // shell's own "open and select" does not match) gets the file selected and comes to the front, so the
+        // folder is never opened a second time.
+        private static bool SelectInOpenWindow(string file)
+        {
+            const BindingFlags Get = BindingFlags.GetProperty, Call = BindingFlags.InvokeMethod;
+            string folder = Path.GetDirectoryName(file).TrimEnd('\\');
+            try
+            {
+                Type type = Type.GetTypeFromProgID("Shell.Application");
+                object shell = Activator.CreateInstance(type);
+                try
+                {
+                    object windows = type.InvokeMember("Windows", Call, null, shell, null);
+                    int count = (int)windows.GetType().InvokeMember("Count", Get, null, windows, null);
+                    for (int i = 0; i < count; i++)
+                    {
+                        try
+                        {
+                            object window = windows.GetType().InvokeMember("Item", Call, null, windows, new object[] { i });
+                            if (window == null) continue;
+                            object document = window.GetType().InvokeMember("Document", Get, null, window, null);
+                            object shown = document.GetType().InvokeMember("Folder", Get, null, document, null);
+                            object self = shown.GetType().InvokeMember("Self", Get, null, shown, null);
+                            string path = ((string)self.GetType().InvokeMember("Path", Get, null, self, null) ?? "").TrimEnd('\\');
+                            if (!string.Equals(path, folder, StringComparison.OrdinalIgnoreCase)) continue;
+                            object item = shown.GetType().InvokeMember("ParseName", Call, null, shown, new object[] { Path.GetFileName(file) });
+                            // SVSI_SELECT | SVSI_DESELECTOTHERS | SVSI_ENSUREVISIBLE | SVSI_FOCUSED
+                            if (item != null) document.GetType().InvokeMember("SelectItem", Call, null, document, new object[] { item, 1 | 4 | 8 | 16 });
+                            var hwnd = new IntPtr(Convert.ToInt64(window.GetType().InvokeMember("HWND", Get, null, window, null)));
+                            if (IsIconic(hwnd)) ShowWindow(hwnd, 9); // SW_RESTORE
+                            SetForegroundWindow(hwnd);
+                            return true;
+                        }
+                        catch (Exception) { } // not a folder window (e.g. a closing one): try the next
+                    }
+                }
+                finally { Marshal.ReleaseComObject(shell); }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        private static void WarmShell(string file)
+        {
+            try
+            {
+                Guid id = typeof(IShellItemImageFactory).GUID;
+                IShellItemImageFactory item;
+                if (SHCreateItemFromParsingName(file, IntPtr.Zero, ref id, out item) < 0) return;
+                try
+                {
+                    foreach (int size in new[] { 256, 96 }) // large and details-view thumbnails
+                    {
+                        IntPtr bitmap;
+                        if (item.GetImage(new D.Size(size, size), 0, out bitmap) >= 0) DeleteObject(bitmap);
+                    }
+                }
+                finally { Marshal.ReleaseComObject(item); }
+            }
+            catch (Exception) { } // only a precaution: the folder still opens without it
+        }
         private static void ShowInFolder(string file)
         {
             var thread = new Thread(() =>
             {
+                WarmShell(file);
+                if (SelectInOpenWindow(file)) return;
                 IntPtr item = ILCreateFromPathW(file);
                 if (item == IntPtr.Zero) return;
                 try { SHOpenFolderAndSelectItems(item, 0, null, 0); }
@@ -451,15 +640,15 @@ namespace VietDang.VTool.Wpf
         }
     }
 
-    // A red frame just outside the recorded area plus a small Stop bar. Both are left out of screen captures where
-    // Windows supports it (Windows 10 2004+), so they never show up in the video.
+    // A red frame just outside the recorded area plus a small bar (time, Pause, Stop). Both are left out of screen
+    // captures where Windows supports it (Windows 10 2004+), so they never show up in the video.
     internal sealed class RecordFrame
     {
         [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
-        private readonly WF.Form _border, _bar;
-        private readonly WF.Label _time;
+        private readonly ToolForm _border;
+        private readonly RecordBar _bar;
 
-        internal RecordFrame(D.Rectangle area, Action stop)
+        internal RecordFrame(D.Rectangle area, Action stop, Action pauseOrResume)
         {
             D.Rectangle outer = D.Rectangle.Inflate(area, 3, 3);
             _border = new ToolForm { BackColor = D.Color.FromArgb(229, 57, 53), Bounds = outer };
@@ -467,17 +656,7 @@ namespace VietDang.VTool.Wpf
             hole.Exclude(new D.Rectangle(2, 2, outer.Width - 4, outer.Height - 4));
             _border.Region = hole;
 
-            _bar = new ToolForm { BackColor = D.Color.FromArgb(40, 40, 44), Size = new D.Size(190, 38) };
-            _time = new WF.Label { ForeColor = D.Color.White, Font = new D.Font("Segoe UI", 10f), Text = "● 00:00", AutoSize = false, Bounds = new D.Rectangle(10, 0, 90, 38), TextAlign = D.ContentAlignment.MiddleLeft };
-            var stopBtn = new WF.Button
-            {
-                Text = "Dừng", ForeColor = D.Color.White, BackColor = D.Color.FromArgb(229, 57, 53), FlatStyle = WF.FlatStyle.Flat,
-                Font = new D.Font("Segoe UI", 9.5f, D.FontStyle.Bold), Bounds = new D.Rectangle(106, 5, 76, 28), Cursor = WF.Cursors.Hand
-            };
-            stopBtn.FlatAppearance.BorderSize = 0;
-            stopBtn.Click += (s, e) => stop();
-            _bar.Controls.Add(_time);
-            _bar.Controls.Add(stopBtn);
+            _bar = new RecordBar(stop, pauseOrResume);
             D.Rectangle screen = WF.Screen.FromRectangle(area).Bounds;
             int left = Math.Max(screen.Left, Math.Min(outer.Right - _bar.Width, screen.Right - _bar.Width));
             int top = outer.Bottom + 6 + _bar.Height <= screen.Bottom ? outer.Bottom + 6
@@ -485,18 +664,23 @@ namespace VietDang.VTool.Wpf
                 : area.Bottom - _bar.Height - 6;
             _bar.Location = new D.Point(left, top);
 
-            foreach (WF.Form form in new[] { _border, _bar })
+            foreach (WF.Form form in new WF.Form[] { _border, _bar })
             {
                 form.Show();
                 SetWindowDisplayAffinity(form.Handle, 0x11); // WDA_EXCLUDEFROMCAPTURE
             }
         }
 
-        internal void SetTime(string elapsed) { _time.Text = "● " + elapsed; }
+        internal void SetTime(string elapsed, bool paused)
+        {
+            _bar.Show(elapsed, paused);
+            // Amber frame while paused, red while recording.
+            _border.BackColor = paused ? D.Color.FromArgb(251, 140, 0) : D.Color.FromArgb(229, 57, 53);
+        }
 
         internal void Close() { _border.Close(); _bar.Close(); }
 
-        private sealed class ToolForm : WF.Form
+        private class ToolForm : WF.Form
         {
             internal ToolForm()
             {
@@ -510,6 +694,124 @@ namespace VietDang.VTool.Wpf
             protected override WF.CreateParams CreateParams
             {
                 get { WF.CreateParams p = base.CreateParams; p.ExStyle |= 0x80 | 0x08000000; return p; } // tool window, no activate
+            }
+        }
+
+        // Painted, not built from WinForms labels and buttons: those drew blurry, pixel-edged text. GDI+ anti-aliased
+        // text at the monitor's scale stays sharp, in the same style as the capture toolbar.
+        private sealed class RecordBar : ToolForm
+        {
+            private readonly Action _stop, _pause;
+            private readonly float _scale;
+            private readonly D.Font _timeFont, _buttonFont;
+            private string _time = "00:00";
+            private bool _paused;
+            private int _hover = -1, _pressed = -1;
+
+            internal RecordBar(Action stop, Action pause)
+            {
+                _stop = stop;
+                _pause = pause;
+                using (D.Graphics g = D.Graphics.FromHwnd(IntPtr.Zero)) _scale = g.DpiX / 96f;
+                _timeFont = new D.Font("Segoe UI Semibold", 13f * _scale, D.GraphicsUnit.Pixel);
+                _buttonFont = new D.Font("Segoe UI Semibold", 12.5f * _scale, D.GraphicsUnit.Pixel);
+                BackColor = D.Color.FromArgb(40, 40, 44);
+                Size = new D.Size(S(264), S(40));
+                SetStyle(WF.ControlStyles.AllPaintingInWmPaint | WF.ControlStyles.UserPaint | WF.ControlStyles.OptimizedDoubleBuffer, true);
+
+                Text = "Đang ghi hình";
+            }
+
+            protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); WindowCorners.Round(this, S(10)); }
+
+            private int S(float value) { return (int)Math.Round(value * _scale); }
+            private D.Rectangle PauseRect { get { return new D.Rectangle(S(92), S(6), S(84), S(28)); } }
+            private D.Rectangle StopRect { get { return new D.Rectangle(S(182), S(6), S(74), S(28)); } }
+
+            internal void Show(string time, bool paused)
+            {
+                if (time == _time && paused == _paused) return;
+                _time = time;
+                _paused = paused;
+                Invalidate();
+            }
+
+            protected override void OnMouseMove(WF.MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                int hover = PauseRect.Contains(e.Location) ? 0 : StopRect.Contains(e.Location) ? 1 : -1;
+                if (hover != _hover) { _hover = hover; Invalidate(); }
+                Cursor = hover >= 0 ? WF.Cursors.Hand : WF.Cursors.Default;
+            }
+
+            protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = -1; Invalidate(); }
+
+            // A button acts only when pressed and released on it. The bar can appear right under the pointer that just
+            // clicked "Ghi" on the region's toolbar; that click's release must not land as a press of Stop.
+            protected override void OnMouseDown(WF.MouseEventArgs e)
+            {
+                base.OnMouseDown(e);
+                _pressed = e.Button != WF.MouseButtons.Left ? -1 : PauseRect.Contains(e.Location) ? 0 : StopRect.Contains(e.Location) ? 1 : -1;
+            }
+
+            protected override void OnMouseUp(WF.MouseEventArgs e)
+            {
+                base.OnMouseUp(e);
+                int pressed = _pressed;
+                _pressed = -1;
+                if (e.Button != WF.MouseButtons.Left) return;
+                if (pressed == 0 && PauseRect.Contains(e.Location)) _pause();
+                else if (pressed == 1 && StopRect.Contains(e.Location)) _stop();
+            }
+
+            protected override void OnPaint(WF.PaintEventArgs e)
+            {
+                D.Graphics g = e.Graphics;
+                g.SmoothingMode = D.Drawing2D.SmoothingMode.AntiAlias;
+                g.TextRenderingHint = D.Text.TextRenderingHint.AntiAliasGridFit;
+                using (var centre = new D.StringFormat { Alignment = D.StringAlignment.Center, LineAlignment = D.StringAlignment.Center })
+                using (var left = new D.StringFormat { LineAlignment = D.StringAlignment.Center })
+                {
+                    // Status: a red dot while recording, pause bars while paused, then the recorded time.
+                    float cy = Height / 2f;
+                    if (_paused)
+                        using (var amber = new D.SolidBrush(D.Color.FromArgb(251, 140, 0)))
+                        {
+                            g.FillRectangle(amber, S(12), cy - S(6), S(3.5f), S(12));
+                            g.FillRectangle(amber, S(18.5f), cy - S(6), S(3.5f), S(12));
+                        }
+                    else using (var red = new D.SolidBrush(D.Color.FromArgb(229, 57, 53))) g.FillEllipse(red, S(12), cy - S(5.5f), S(11), S(11));
+                    g.DrawString(_time, _timeFont, D.Brushes.White, new D.RectangleF(S(30), 0, S(60), Height), left);
+
+                    DrawButton(g, PauseRect, _paused ? "Tiếp tục" : "Tạm dừng", _paused ? D.Color.FromArgb(30, 136, 229) : D.Color.FromArgb(64, 64, 70), _hover == 0, centre);
+                    DrawButton(g, StopRect, "Dừng", D.Color.FromArgb(229, 57, 53), _hover == 1, centre);
+                }
+            }
+
+            private void DrawButton(D.Graphics g, D.Rectangle r, string text, D.Color colour, bool hover, D.StringFormat centre)
+            {
+                if (hover) colour = D.Color.FromArgb(Math.Min(255, colour.R + 22), Math.Min(255, colour.G + 22), Math.Min(255, colour.B + 22));
+                using (D.Drawing2D.GraphicsPath path = Rounded(r, S(7)))
+                using (var fill = new D.SolidBrush(colour)) g.FillPath(fill, path);
+                g.DrawString(text, _buttonFont, D.Brushes.White, r, centre);
+            }
+
+            private static D.Drawing2D.GraphicsPath Rounded(D.RectangleF r, float radius)
+            {
+                var path = new D.Drawing2D.GraphicsPath();
+                float d = radius * 2;
+                path.AddArc(r.X, r.Y, d, d, 180, 90);
+                path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                path.CloseFigure();
+                return path;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) { _timeFont.Dispose(); _buttonFont.Dispose(); }
+                base.Dispose(disposing);
             }
         }
     }

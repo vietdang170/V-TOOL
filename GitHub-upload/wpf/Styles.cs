@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -73,7 +73,7 @@ namespace VietDang.VTool.Wpf
         internal static readonly SolidColorBrush AmberLine = Tone("AmberLine", 0xFDE68A, 0x5C4520);
 
         internal static readonly FontFamily Sans = new FontFamily("Segoe UI");
-        internal static readonly FontFamily Mono = new FontFamily("Consolas");
+        internal static readonly FontFamily Mono = Sans; // one font across the app; Segoe UI digits are already fixed-width
         internal static readonly FontFamily IconFont = DetectIconFont();
 
         internal static readonly DropShadowEffect CardShadow = FreezeShadow(0.055, 8, 2);
