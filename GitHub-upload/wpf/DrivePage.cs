@@ -111,9 +111,7 @@ namespace VietDang.VTool.Wpf
         private readonly Button _pasteBtn, _clearLinkBtn, _readBtn, _chooseBtn, _openBtn;
         private readonly TextBlock _destText = new TextBlock { Text = SavedFolder == "" ? "Chưa chọn thư mục lưu" : SavedFolder, Foreground = SavedFolder == "" ? Ui.Muted : Ui.Text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
 
-        private readonly TextBox _filterBox = new TextBox { BorderThickness = new Thickness(0), Background = Brushes.Transparent, FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center };
-        private readonly TextBlock _filterPlaceholder = new TextBlock { Text = "Tìm thư mục hoặc tệp…", Foreground = Ui.Faint, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-        private readonly Button _clearFilterBtn;
+        private readonly TextBox _filterBox;
         private readonly TreeView _tree = new TreeView { BorderThickness = new Thickness(0), Background = Ui.Surface, Padding = new Thickness(4) };
         private readonly TextBlock _treeCount = new TextBlock { FontSize = 11, Foreground = Ui.Muted };
         private readonly TextBlock _summary = new TextBlock { Text = "Chưa đọc link", FontSize = 11.5, Foreground = Ui.Muted, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
@@ -168,8 +166,6 @@ namespace VietDang.VTool.Wpf
             _readBtn = Ui.MakeButton("Đọc link", Glyph.Sync, "PrimaryButton", 34, 100);
             _chooseBtn = Ui.MakeButton("Chọn thư mục", Glyph.Folder, "SecondaryButton", 30);
             _openBtn = Ui.MakeButton("Mở thư mục", Glyph.OpenNew, "SecondaryButton", 30);
-
-            _clearFilterBtn = new Button { Style = (Style)Ui.Resources["GhostIconButton"], Content = Ui.Icon(Glyph.Close, 10, Ui.Muted), Width = 24, Height = 24, ToolTip = "Xóa từ khóa", Visibility = Visibility.Collapsed };
 
             _viewErrorsBtn = Ui.MakeButton("Xem tệp lỗi", Glyph.Info, "DangerButton", 28);
             _retryBtn = Ui.MakeButton("Tải lại lỗi", Glyph.Sync, "DangerButton", 28); _retryBtn.Visibility = Visibility.Collapsed;
@@ -300,17 +296,8 @@ namespace VietDang.VTool.Wpf
             Grid.SetRow(treeHeader, 0);
             treeGrid.Children.Add(treeHeader);
 
-            var searchBox = new Border { Background = Ui.Subtle, BorderBrush = Ui.Border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Height = 34, Margin = new Thickness(8, 8, 8, 6), Padding = new Thickness(8, 0, 4, 0) };
-            var sbGrid = new Grid();
-            sbGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
-            sbGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            sbGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var sIcon = Ui.Icon(Glyph.Search, 12, Ui.Muted);
-            Grid.SetColumn(sIcon, 0); Grid.SetColumn(_filterPlaceholder, 1); Grid.SetColumn(_filterBox, 1); Grid.SetColumn(_clearFilterBtn, 2);
-            sbGrid.Children.Add(sIcon); sbGrid.Children.Add(_filterPlaceholder); sbGrid.Children.Add(_filterBox); sbGrid.Children.Add(_clearFilterBtn);
-            searchBox.Child = sbGrid;
-            _filterBox.GotKeyboardFocus += (s, e) => { searchBox.BorderBrush = Ui.Blue; searchBox.Background = Ui.Surface; };
-            _filterBox.LostKeyboardFocus += (s, e) => { searchBox.BorderBrush = Ui.Border; searchBox.Background = Ui.Subtle; };
+            var searchBox = Ui.MakeSearchBox("Tìm thư mục hoặc tệp…", out _filterBox);
+            searchBox.Margin = new Thickness(8, 8, 8, 6);
             Grid.SetRow(searchBox, 1);
             treeGrid.Children.Add(searchBox);
 
@@ -364,6 +351,8 @@ namespace VietDang.VTool.Wpf
 
             ScrollViewer.SetHorizontalScrollBarVisibility(_fileList, ScrollBarVisibility.Disabled);
             _fileList.ItemContainerStyle = MakeFileRowStyle();
+            Ui.SmoothScroll(_fileList);
+            Ui.SmoothScroll(_tree);
             Grid.SetRow(_fileList, 2);
             listGrid.Children.Add(_fileList);
 
@@ -435,13 +424,7 @@ namespace VietDang.VTool.Wpf
 
             expBtn.Click += (s, e) => SetExpandedAll(_tree.Items, true);
             colBtn.Click += (s, e) => SetExpandedAll(_tree.Items, false);
-            _filterBox.TextChanged += (s, e) =>
-            {
-                _filterPlaceholder.Visibility = _filterBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-                _clearFilterBtn.Visibility = _filterBox.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-                RebuildTree();
-            };
-            _clearFilterBtn.Click += (s, e) => { _filterBox.Clear(); _filterBox.Focus(); };
+            _filterBox.TextChanged += (s, e) => RebuildTree();
             _tree.SelectedItemChanged += (s, e) => RefreshRows();
             IsVisibleChanged += (s, e) =>
             {
@@ -579,7 +562,7 @@ namespace VietDang.VTool.Wpf
             return new Border { Background = Ui.Subtle, BorderBrush = Ui.Divider, BorderThickness = new Thickness(0, 0, 0, 1), Child = g };
         }
 
-        private static Style MakeFileRowStyle()
+        internal static Style MakeFileRowStyle()
         {
             var style = new Style(typeof(ListBoxItem));
             style.Setters.Add(new Setter(PaddingProperty, new Thickness(0)));
@@ -919,7 +902,7 @@ namespace VietDang.VTool.Wpf
                 TreeViewItem cn = BuildTreeNode(child, query);
                 if (cn != null) matchingChildren.Add(cn);
             }
-            bool selfMatch = query.Length == 0 || item.SaveName.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0;
+            bool selfMatch = query.Length == 0 || Ui.FindFolded(item.SaveName, query) >= 0;
             if (!selfMatch && matchingChildren.Count == 0) return null;
 
             ItemView view = _views[item];
@@ -930,18 +913,7 @@ namespace VietDang.VTool.Wpf
             header.Children.Add(ic);
 
             var tb = new TextBlock { FontSize = 12, Foreground = Ui.Body, VerticalAlignment = VerticalAlignment.Center };
-            if (query.Length > 0)
-            {
-                int idx = item.SaveName.IndexOf(query, StringComparison.CurrentCultureIgnoreCase);
-                if (idx >= 0)
-                {
-                    if (idx > 0) tb.Inlines.Add(new Run(item.SaveName.Substring(0, idx)));
-                    tb.Inlines.Add(new Run(item.SaveName.Substring(idx, query.Length)) { Background = Ui.BlueTint, FontWeight = FontWeights.SemiBold, Foreground = Ui.Navy });
-                    if (idx + query.Length < item.SaveName.Length) tb.Inlines.Add(new Run(item.SaveName.Substring(idx + query.Length)));
-                }
-                else tb.Text = item.SaveName;
-            }
-            else tb.Text = item.SaveName;
+            Ui.ShowMatch(tb, item.SaveName, query);
             header.Children.Add(tb);
 
             var node = new TreeViewItem { Header = header, Tag = item, IsExpanded = query.Length > 0 };

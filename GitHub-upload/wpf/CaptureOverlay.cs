@@ -116,9 +116,18 @@ namespace VietDang.VTool.Wpf
         private Timer _ocrTimer;                        // non-null while reading: the region stays up with a progress bar
         private int _ocrTick;
 
-        internal CaptureOverlay(bool record)
+        // Live (live = the area being recorded, in screen pixels): drawing on top of a recording in progress. The overlay
+        // turns see-through and holds only the toolbar, left out of the video; the marks go to a click-through ink window
+        // over the area, which the recording picks up. With no tool chosen, clicks pass through to the apps below.
+        private readonly bool _live;
+        private InkWindow _ink;
+        private Surface _surface, _inkSurface;
+        private bool _presentQueued;
+
+        internal CaptureOverlay(bool record, Rectangle live = default(Rectangle))
         {
             _record = record;
+            _live = !live.IsEmpty;
             Rectangle screen = SystemInformation.VirtualScreen;
             _origin = screen.Location;
             _screen = new Bitmap(screen.Width, screen.Height, PixelFormat.Format32bppPArgb);
@@ -150,8 +159,141 @@ namespace VietDang.VTool.Wpf
             // (A see-through layered window did the same, but made the whole screen flicker as it opened.)
             var shape = new Region(new Rectangle(0, 0, screen.Width, screen.Height));
             shape.Exclude(new Rectangle(screen.Width - 1, screen.Height - 1, 1, 1));
-            Region = shape;
+            if (!_live) Region = shape;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
+            if (!_live) return;
+            Text = "V-TOOL vẽ khi ghi hình";
+            _sel = new Rectangle(live.X - _origin.X, live.Y - _origin.Y, live.Width, live.Height);
+            _ink = new InkWindow { Bounds = live };
+            StartAdjusting();
+        }
+
+        // ---- live drawing over a recording ----------------------------------------------------------------
+        private sealed class InkWindow : Form
+        {
+            internal InkWindow()
+            {
+                FormBorderStyle = FormBorderStyle.None;
+                StartPosition = FormStartPosition.Manual;
+                AutoScaleMode = AutoScaleMode.None;
+                ShowInTaskbar = false;
+                TopMost = true;
+            }
+            protected override bool ShowWithoutActivation { get { return true; } }
+            protected override CreateParams CreateParams
+            {
+                get { CreateParams p = base.CreateParams; p.ExStyle |= 0x80 | 0x20 | 0x80000 | 0x08000000; return p; } // tool, click-through, layered, no activate
+            }
+        }
+
+        // A 32-bit premultiplied DIB that GDI+ draws into and UpdateLayeredWindow shows with per-pixel alpha.
+        private sealed class Surface : IDisposable
+        {
+            internal readonly Bitmap Image;
+            private readonly IntPtr _dc, _dib, _old;
+
+            internal Surface(Size size)
+            {
+                var info = new BitmapInfo { Size = 40, Width = size.Width, Height = -size.Height, Planes = 1, BitCount = 32 }; // top-down
+                IntPtr bits;
+                _dc = CreateCompatibleDC(IntPtr.Zero);
+                _dib = CreateDIBSection(_dc, ref info, 0, out bits, IntPtr.Zero, 0);
+                if (_dib == IntPtr.Zero) { DeleteDC(_dc); throw new OutOfMemoryException("Không tạo được lớp vẽ."); }
+                _old = SelectObject(_dc, _dib);
+                Image = new Bitmap(size.Width, size.Height, size.Width * 4, PixelFormat.Format32bppPArgb, bits);
+            }
+
+            internal void Present(IntPtr window, Point at)
+            {
+                Size size = Image.Size;
+                Point source = Point.Empty;
+                int blend = 0x01FF0000; // AC_SRC_OVER, constant alpha 255, AC_SRC_ALPHA
+                UpdateLayeredWindow(window, IntPtr.Zero, ref at, ref size, _dc, ref source, 0, ref blend, 2); // ULW_ALPHA
+            }
+
+            public void Dispose() { Image.Dispose(); SelectObject(_dc, _old); DeleteObject(_dib); DeleteDC(_dc); }
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct BitmapInfo { public int Size, Width, Height; public short Planes, BitCount; public int Compression, SizeImage, XPerMeter, YPerMeter, Used, Important; }
+        [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
+        [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
+        [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+        [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern IntPtr CreateDIBSection(IntPtr dc, ref BitmapInfo info, int usage, out IntPtr bits, IntPtr section, int offset);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool UpdateLayeredWindow(IntPtr window, IntPtr screen, ref Point at, ref Size size, IntPtr source, ref Point from, int key, ref int blend, int flags);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
+
+        // Kept out of screen captures (Windows 10 2004+), so the toolbar and pickers never show in the video.
+        private static void HideFromCapture(Form form) { SetWindowDisplayAffinity(form.Handle, 0x11); } // WDA_EXCLUDEFROMCAPTURE
+
+        protected override bool ShowWithoutActivation { get { return _live; } } // recording goes on in the app the user was using
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            if (!_live) return;
+            HideFromCapture(this);
+            _ink.Show(); // shown first, so it sits under the overlay's toolbar
+        }
+
+        protected override void OnInvalidated(InvalidateEventArgs e)
+        {
+            base.OnInvalidated(e);
+            if (!_live || _presentQueued || !IsHandleCreated) return;
+            _presentQueued = true; // one redraw for a burst of invalidations
+            BeginInvoke(new Action(PresentLive));
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (!_live || _hover == null) return;
+            _hover = null;
+            _tipRect = Rectangle.Empty;
+            Invalidate();
+        }
+
+        // shortcut: redraws both layers whole on every change (the overlay spans every monitor); fine at 1–2 screens, track dirty areas if strokes lag.
+        private void PresentLive()
+        {
+            _presentQueued = false;
+            if (IsDisposed) return;
+            try { if (_surface == null) { _inkSurface = new Surface(_sel.Size); _surface = new Surface(ClientSize); } }
+            catch (Exception) { Close(); return; } // no memory for the layers: the recording goes on, just without drawing
+            using (Graphics g = Graphics.FromImage(_inkSurface.Image))
+            {
+                g.Clear(Color.Transparent);
+                g.TranslateTransform(-_sel.X, -_sel.Y);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                foreach (Mark m in _marks) Draw(g, m, false);
+                if (_active != null) Draw(g, _active, _typing);
+            }
+            _inkSurface.Present(_ink.Handle, new Point(_sel.X + _origin.X, _sel.Y + _origin.Y));
+            using (Graphics g = Graphics.FromImage(_surface.Image))
+            {
+                g.Clear(Color.Transparent);
+                // Alpha 1 is invisible but, unlike 0, takes the clicks: only while a tool is chosen.
+                if (_tool != null) using (var catcher = new SolidBrush(Color.FromArgb(1, 0, 0, 0))) g.FillRectangle(catcher, _sel);
+                if (_picked != null && ObjectTool) DrawEmojiFrame(g, _picked);
+                DrawToolbar(g);
+            }
+            _surface.Present(Handle, _origin);
+        }
+
+        // The mosaic blurs what is on screen now (the ink and the overlay are not in this copy).
+        private void RefreshScreen()
+        {
+            using (Graphics g = Graphics.FromImage(_screen))
+                g.CopyFromScreen(new Point(_sel.X + _origin.X, _sel.Y + _origin.Y), _sel.Location, _sel.Size, CopyPixelOperation.SourceCopy);
+        }
+
+        private void ToolOff()
+        {
+            _tool = null;
+            if (_emojiPicker != null) _emojiPicker.Close();
+            _picked = null;
+            Invalidate();
         }
 
         // Windows' own cross cursor is thin and black, so it vanishes on the dimmed screen; this one is white with a black edge.
@@ -227,16 +369,18 @@ namespace VietDang.VTool.Wpf
 
         protected override CreateParams CreateParams
         {
-            get { CreateParams p = base.CreateParams; p.ExStyle |= 0x80; return p; } // tool window: not an app window to the shell or occlusion checks
+            get { CreateParams p = base.CreateParams; p.ExStyle |= 0x80 | (_live ? 0x80000 : 0); return p; } // tool window: not an app window to the shell or occlusion checks; layered when live
         }
-        protected override void OnShown(EventArgs e) { base.OnShown(e); Activate(); }
+        protected override void OnShown(EventArgs e) { base.OnShown(e); if (_live) Invalidate(); else Activate(); }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
-                _screen.Dispose(); _dimmed.Dispose(); _iconFont.Dispose(); _labelFont.Dispose(); _barFont.Dispose();
+                _screen.Dispose(); _dimmed.Dispose(); _iconFont.Dispose(); _labelFont.Dispose(); _barFont.Dispose(); if (_sizeIcon != null) _sizeIcon.Dispose();
                 if (_ocrTimer != null) _ocrTimer.Dispose();
+                if (_ink != null) _ink.Dispose();
+                if (_surface != null) { _surface.Dispose(); _inkSurface.Dispose(); }
                 foreach (Font f in _textFonts.Values) f.Dispose();
                 if (_picker != null) _picker.Close();
                 if (_emojiPicker != null) _emojiPicker.Close();
@@ -287,7 +431,8 @@ namespace VietDang.VTool.Wpf
                 if (_edges != 0) { _drag = Drag.Resize; return; }
                 if (_sel.Contains(e.Location))
                 {
-                    if (_tool == null || _record) { _drag = Drag.Move; return; }
+                    if (_tool == null || _record) { if (!_live) _drag = Drag.Move; return; }
+                    if (_live && _tool == DrawTool.Mosaic) RefreshScreen();
                     if (_tool == DrawTool.Eraser) { EraseAt(e.Location); return; }
                     _active = new Mark { Tool = _tool.Value, Color = _color, Size = _size };
                     _active.Points.Add(e.Location);
@@ -296,7 +441,7 @@ namespace VietDang.VTool.Wpf
                     _drag = Drag.Draw;
                     return;
                 }
-                if (_marks.Count > 0) return; // keep annotated regions; a fresh region would orphan the drawings
+                if (_live || _marks.Count > 0) return; // keep annotated regions; a fresh region would orphan the drawings
                 _adjusting = false;
                 _bar = Rectangle.Empty;
                 Invalidate();
@@ -413,7 +558,7 @@ namespace VietDang.VTool.Wpf
                 StartAdjusting();
             }
             // Once a region is chosen, a double click does nothing special: quick repeated clicks while adjusting or
-            // placing must never copy, close or start recording by accident. Enter or the bar's buttons do that.
+            // placing must never copy, close or start recording by accident. Only the bar's buttons (or Ctrl+C) do that.
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
@@ -441,6 +586,7 @@ namespace VietDang.VTool.Wpf
         private void Reselect()
         {
             if (_typing) { _active = null; _typing = false; InvalidateSelection(); return; }
+            if (_live) { ToolOff(); return; } // live: back to using the apps under the area
             if (_marks.Count > 0 || _sel.IsEmpty) return;
             _drag = Drag.None;
             _adjusting = false;
@@ -468,9 +614,8 @@ namespace VietDang.VTool.Wpf
                 InvalidateSelection();
                 return;
             }
-            if (e.KeyCode == Keys.Escape) Close();
+            if (e.KeyCode == Keys.Escape) { if (_live) ToolOff(); else Close(); }
             else if (!_adjusting) return;
-            else if (e.KeyCode == Keys.Enter) Finish();
             else if (_record) return;
             else if (e.Control && e.KeyCode == Keys.Z) Undo();
             else if (e.KeyCode == Keys.Delete && _picked != null)
@@ -480,6 +625,7 @@ namespace VietDang.VTool.Wpf
                 InvalidateEmoji(_picked);
                 _picked = null;
             }
+            else if (_live) return;
             else if (e.Control && e.KeyCode == Keys.C) CopyAndClose();
             else if (e.Control && e.KeyCode == Keys.S) SaveAndClose();
         }
@@ -495,7 +641,7 @@ namespace VietDang.VTool.Wpf
         // ---- selection ------------------------------------------------------------------------------------
         private int EdgesAt(Point p)
         {
-            if (_sel.IsEmpty || !Rectangle.Inflate(_sel, 6, 6).Contains(p)) return 0;
+            if (_live || _sel.IsEmpty || !Rectangle.Inflate(_sel, 6, 6).Contains(p)) return 0; // live: the area is fixed
             int edges = 0;
             if (Math.Abs(p.X - _sel.Left) <= 6) edges |= EdgeL; else if (Math.Abs(p.X - _sel.Right) <= 6) edges |= EdgeR;
             if (Math.Abs(p.Y - _sel.Top) <= 6) edges |= EdgeT; else if (Math.Abs(p.Y - _sel.Bottom) <= 6) edges |= EdgeB;
@@ -683,6 +829,7 @@ namespace VietDang.VTool.Wpf
             };
             _emojiPicker.FormClosed += (s, e) => { _emojiPicker = null; _emojiPickerClosedAt = Environment.TickCount; Invalidate(Rectangle.Inflate(_bar, 2, 2)); };
             _emojiPicker.Show();
+            if (_live) HideFromCapture(_emojiPicker);
         }
 
         // ---- exact size -----------------------------------------------------------------------------------
@@ -690,13 +837,25 @@ namespace VietDang.VTool.Wpf
         // Esc to keep the old one. The region keeps its top-left corner unless it would leave the screen.
         private TextBox _sizeBox;
 
-        private string SizeText() { return _sel.Width + " × " + _sel.Height + (_adjusting ? "  ✎" : ""); }
+        private string SizeText() { return _sel.Width + " × " + _sel.Height; }
+        private Font _sizeIcon; // the pencil after the size, from the same icon font as the toolbar
 
         private Rectangle SizeLabel()
         {
-            if (_sel.IsEmpty) return Rectangle.Empty;
+            if (_sel.IsEmpty || _live) return Rectangle.Empty;
             Size size = TextRenderer.MeasureText(SizeText(), _labelFont);
-            return new Rectangle(_sel.X, _sel.Y >= 26 ? _sel.Y - 24 : _sel.Y + 4, size.Width + 12, size.Height + 6);
+            int h = size.Height + U(6);
+            return new Rectangle(_sel.X, _sel.Y >= h + 2 ? _sel.Y - h - 2 : _sel.Y + U(4), size.Width + U(12) + (_adjusting ? U(18) : 0), h);
+        }
+
+        private void DrawSizeLabel(Graphics g)
+        {
+            Rectangle r = SizeLabel();
+            using (var back = new SolidBrush(Color.FromArgb(220, 30, 30, 34))) g.FillRectangle(back, r);
+            if (!_adjusting) { DrawText(g, SizeText(), _labelFont, r, true); return; }
+            DrawText(g, SizeText(), _labelFont, new Rectangle(r.X, r.Y, r.Width - U(18), r.Height), true);
+            if (_sizeIcon == null) _sizeIcon = IconFont(12f * _ui);
+            DrawText(g, "", _sizeIcon, new Rectangle(r.Right - U(22), r.Y, U(18), r.Height), true); // Fluent "Edit"
         }
 
         private void EditSize()
@@ -705,7 +864,7 @@ namespace VietDang.VTool.Wpf
             _sizeBox = new TextBox
             {
                 Text = _sel.Width + " x " + _sel.Height, Font = _labelFont, BorderStyle = BorderStyle.FixedSingle,
-                BackColor = Color.FromArgb(30, 30, 34), ForeColor = Color.White, Bounds = new Rectangle(at.X, at.Y, 110, at.Height),
+                BackColor = Color.FromArgb(30, 30, 34), ForeColor = Color.White, Bounds = new Rectangle(at.X, at.Y, U(110), at.Height),
                 AccessibleName = "Kích thước vùng chọn (rộng x cao)"
             };
             _sizeBox.KeyDown += (s, e) =>
@@ -897,6 +1056,7 @@ namespace VietDang.VTool.Wpf
             _picker.Picked += c => { _color = c; Invalidate(Rectangle.Inflate(_bar, 2, 2)); };
             _picker.FormClosed += (s, e) => { _picker = null; _pickerClosedAt = Environment.TickCount; Invalidate(Rectangle.Inflate(_bar, 2, 2)); };
             _picker.Show();
+            if (_live) HideFromCapture(_picker);
         }
 
         // Microphone / speaker choice, opened from the small arrow next to each button on the record bar.
@@ -1001,6 +1161,7 @@ namespace VietDang.VTool.Wpf
         // ---- painting -------------------------------------------------------------------------------------
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (_live) return; // drawn by PresentLive
             Graphics g = e.Graphics;
             Rectangle clip = e.ClipRectangle;
             g.DrawImage(_dimmed, clip, clip, GraphicsUnit.Pixel);
@@ -1040,7 +1201,7 @@ namespace VietDang.VTool.Wpf
             g.SmoothingMode = SmoothingMode.None;
             using (var border = new Pen(Accent)) g.DrawRectangle(border, _sel.X, _sel.Y, _sel.Width - 1, _sel.Height - 1);
             if (_ocrTimer != null) { DrawReading(g); return; }
-            if (_sizeBox == null) DrawLabel(g, SizeText(), SizeLabel().Location);
+            if (_sizeBox == null) DrawSizeLabel(g);
             if (!_adjusting) return;
             foreach (Point h in new[]
             {
@@ -1263,7 +1424,7 @@ namespace VietDang.VTool.Wpf
                 button("Ghi âm thanh hệ thống", () => Options.Speaker = !Options.Speaker, () => Options.Speaker, (g, r) => DrawGlyph(g, "", r));
                 dropdown("Chọn loa", true);
                 separator();
-                add(92, "Bắt đầu ghi (Enter)", Finish, () => false, (g, r) =>
+                add(92, "Bắt đầu ghi", Finish, () => false, (g, r) =>
                 {
                     using (GraphicsPath path = RoundedPath(r, 7)) using (var fill = new SolidBrush(Color.FromArgb(229, 57, 53))) g.FillPath(fill, path);
                     g.FillEllipse(Brushes.White, r.X + 10, r.Y + 9, 10, 10);
@@ -1328,6 +1489,7 @@ namespace VietDang.VTool.Wpf
                 });
                 separator();
                 slider(104, "Độ dày nét / cỡ chữ (kéo hoặc lăn chuột)", () => _size, SetSize, MinSize, MaxSize, "px");
+                if (!_live) { // while recording: just the drawing tools
                 separator();
                 button("Bo góc ảnh", () => Rounded = !Rounded, () => Rounded, (g, r) =>
                 {
@@ -1351,15 +1513,19 @@ namespace VietDang.VTool.Wpf
                     using (var f = new Font("Segoe UI", 10f, FontStyle.Bold, GraphicsUnit.Pixel))
                         DrawText(g, "T", f, r, true);
                 });
-                button("Copy (Ctrl+C, Enter)", CopyAndClose, () => false, (g, r) => DrawGlyph(g, "", r));
+                button("Copy (Ctrl+C)", CopyAndClose, () => false, (g, r) => DrawGlyph(g, "", r));
                 button("Đóng (Esc)", Close, () => false, (g, r) => DrawGlyph(g, "", r));
+                }
             }
 
             int width = U(x - Gap + Pad), height = U(Btn + Pad * 2);
             Rectangle area = Screen.FromRectangle(new Rectangle(_sel.X + _origin.X, _sel.Y + _origin.Y, Math.Max(1, _sel.Width), Math.Max(1, _sel.Height))).Bounds;
             area.Offset(-_origin.X, -_origin.Y);
             int left = Math.Max(area.X + 4, Math.Min(_sel.Right - width, area.Right - width - 4));
-            int top = _sel.Bottom + 8 + height <= area.Bottom ? _sel.Bottom + 8
+            // Live: above the area, left-aligned, clear of the time/Stop bar (below, on the right); inside at the top when full screen.
+            if (_live) left = Math.Max(area.X + 4, Math.Min(_sel.X, area.Right - width - 4));
+            int top = _live ? (_sel.Y - 8 - height >= area.Y ? _sel.Y - 8 - height : _sel.Bottom + 8 + height <= area.Bottom ? _sel.Bottom + 8 : _sel.Y + 8)
+                : _sel.Bottom + 8 + height <= area.Bottom ? _sel.Bottom + 8
                 : _sel.Y - 8 - height >= area.Y ? _sel.Y - 8 - height
                 : _sel.Bottom - height - 8;
             _bar = new Rectangle(left, top, width, height);

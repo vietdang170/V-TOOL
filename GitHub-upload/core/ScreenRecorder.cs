@@ -155,7 +155,9 @@ namespace VietDang.VTool
             try { return new AudioSource(device, loopback); }
             catch (Exception ex)
             {
-                Warning = (Warning == null ? "" : Warning + "\n") + "Không ghi được " + what + " (" + ex.Message + ").";
+                // ERROR_NOT_FOUND: the machine has no such device (no microphone / no speaker); record without it, no warning.
+                if (Marshal.GetHRForException(ex) == unchecked((int)0x80070490)) return null;
+                Warning =(Warning == null ? "" : Warning + "\n") + "Không ghi được " + what + " (" + ex.Message + ").";
                 return null;
             }
         }

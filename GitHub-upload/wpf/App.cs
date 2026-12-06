@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -35,6 +35,9 @@ namespace VietDang.VTool
         [DllImport("user32.dll")]
         private static extern bool PostMessage(IntPtr window, int message, IntPtr w, IntPtr l);
 
+        [DllImport("user32.dll")]
+        private static extern bool AllowSetForegroundWindow(int processId);
+
         [STAThread]
         private static void Main(string[] args)
         {
@@ -48,7 +51,14 @@ namespace VietDang.VTool
             bool created;
             using (Mutex suite = new Mutex(true, "VietDang_VTOOL_2026", out created))
             {
-                if (!created) { PostMessage(new IntPtr(0xFFFF), ShowMessage, IntPtr.Zero, IntPtr.Zero); return; }
+                if (!created)
+                {
+                    // Windows lets only the app the user just started take the foreground; pass that right on to the running
+                    // copy, or its Activate() is refused and the window stays behind (worse the longer it sat in the tray).
+                    AllowSetForegroundWindow(-1); // ASFW_ANY
+                    PostMessage(new IntPtr(0xFFFF), ShowMessage, IntPtr.Zero, IntPtr.Zero);
+                    return;
+                }
                 bool pasteAvailable, clickAvailable;
                 using (Mutex paste = new Mutex(true, "AutoPasteValue_SingleInstance_Mutex_2026", out pasteAvailable))
                 using (Mutex click = new Mutex(true, "VietDang_AutoClick_2026", out clickAvailable))
@@ -253,20 +263,22 @@ namespace VietDang.VTool
 
     internal sealed class MainWindow : Window
     {
-        internal const int ClickPage = 0, PastePage = 1, AddinPageIndex = 2, DrivePageIndex = 3, CapturePageIndex = 4, SettingsPageIndex = 5;
+        internal const int ClickPage = 0, PastePage = 1, AddinPageIndex = 2, DrivePageIndex = 3, CapturePageIndex = 4, PrintPageIndex = 5, PdfPageIndex = 6, SettingsPageIndex = 7;
 
         private readonly AutoClickPage _click;
         private readonly AutoPastePage _paste;
         private readonly CapturePage _capture;
         private readonly AddinPage _addins;
         private readonly DrivePage _drive;
+        private readonly PrintPage _print;
+        private readonly PdfPage _pdf;
         private readonly SettingsPage _settings;
         private readonly UIElement[] _pages;
 
         private readonly Border _pillIndicator;
         private readonly TranslateTransform _pillTransform = new TranslateTransform(0, 0);
-        private readonly TextBlock[] _navIcons = new TextBlock[6];
-        private readonly TextBlock[] _navLabels = new TextBlock[6];
+        private readonly TextBlock[] _navIcons = new TextBlock[8];
+        private readonly TextBlock[] _navLabels = new TextBlock[8];
         private readonly ContentControl _pageHost = new ContentControl { Focusable = false };
         private readonly TranslateTransform _pageTransform = new TranslateTransform(0, 0);
 
@@ -311,9 +323,11 @@ namespace VietDang.VTool
             _addins = new AddinPage(OfficeEnvironment.Current);
             _drive = new DrivePage(this);
             _capture = new CapturePage(this);
-            _settings = new SettingsPage(this, SetStartupFromSettings, () => _clickRunning || _drive.Busy);
+            _print = new PrintPage(this);
+            _pdf = new PdfPage(this);
+            _settings = new SettingsPage(this, SetStartupFromSettings, () => _clickRunning || _drive.Busy || _print.Busy || _pdf.Busy);
 
-            _pages = new UIElement[] { _click, _paste, _addins, _drive, _capture, _settings };
+            _pages = new UIElement[] { _click, _paste, _addins, _drive, _capture, _print, _pdf, _settings };
 
             // Root layout: Floating sidebar on left + GPU-animated page host on right.
             var root = new Grid { Background = Ui.WindowBg };
@@ -327,7 +341,7 @@ namespace VietDang.VTool
             _pageHost.RenderTransform = _pageTransform;
             Grid.SetColumn(_pageHost, 1);
             root.Children.Add(_pageHost);
-            Content = root;
+            Content = BuildTitleBar(root);
 
             // System tray setup (identical interaction to original V-TOOL).
             _trayMenu.Items.Add("Mở " + Program.AppName, null, delegate { Dispatcher.BeginInvoke(new Action(() => ShowPage(_selected < 0 ? 0 : _selected))); });
@@ -364,10 +378,13 @@ namespace VietDang.VTool
                 UpdateTray();
                 if (!running && _offerAfterRun) { _offerAfterRun = false; _settings.ApplyPendingUpdate(false); }
             };
-            _drive.Finished += () =>
+            Action offerDeferredUpdate = () =>
             {
                 if (_offerAfterRun) { _offerAfterRun = false; _settings.ApplyPendingUpdate(false); }
             };
+            _drive.Finished += offerDeferredUpdate;
+            _print.Finished += offerDeferredUpdate;
+            _pdf.Finished += offerDeferredUpdate;
             _settings.DeferUpdateOffer += () => _offerAfterRun = true;
             _settings.RequestExitForUpdate += ExitApp;
 
@@ -400,6 +417,60 @@ namespace VietDang.VTool
             StateChanged += (s, e) => { if (WindowState != WindowState.Minimized) _shownState = WindowState; };
             IsVisibleChanged += (s, e) => { if (!IsVisible) RememberPlacement(); };
             Closing += OnWindowClosing;
+        }
+
+        // The page reaches up into the title bar (WindowChrome over a glass strip), so a pin button can sit next to
+        // Minimize. Windows still draws Minimize / Maximize / Close itself (snap layouts kept); the strip shows through
+        // a transparent top row, so the icon and title are drawn here.
+        private const double TitleHeight = 32, CaptionButtons = 138; // shortcut: 3 × 46 px, Windows 10/11 caption buttons; read DWMWA_CAPTION_BUTTON_BOUNDS if a build differs
+        private Grid BuildTitleBar(Grid page)
+        {
+            Background = System.Windows.Media.Brushes.Transparent;
+            System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome
+            {
+                CaptionHeight = TitleHeight,
+                GlassFrameThickness = new Thickness(0, TitleHeight, 0, 0),
+                ResizeBorderThickness = SystemParameters.WindowResizeBorderThickness,
+                UseAeroCaptionButtons = true
+            });
+            var outer = new Grid();
+            page.Margin = new Thickness(0, TitleHeight, 0, 0);
+            outer.Children.Add(page);
+
+            var title = new StackPanel { Orientation = Orientation.Horizontal, Height = TitleHeight, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, 0, 0, 0), IsHitTestVisible = false };
+            var icon = new System.Windows.Controls.Image { Source = Ui.AppIcon, Width = 16, Height = 16, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
+            var text = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Text };
+            text.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Title") { Source = this });
+            title.Children.Add(icon);
+            title.Children.Add(text);
+            outer.Children.Add(title);
+
+            var pin = new Button { Style = (Style)Ui.Resources["GhostIconButton"], Width = 46, Height = TitleHeight, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, CaptionButtons, 0) };
+            System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(pin, true);
+            Action showPin = () =>
+            {
+                pin.Content = Ui.Icon("", 13, Topmost ? Ui.Blue : Ui.Text); // the same pin glyph, blue on a tinted square while pinned
+                pin.Background = Topmost ? Ui.BlueSoft : System.Windows.Media.Brushes.Transparent;
+                pin.ToolTip = Topmost ? "Đang ghim trên cùng · bấm để bỏ ghim" : "Ghim cửa sổ luôn ở trên cùng";
+                System.Windows.Automation.AutomationProperties.SetName(pin, (string)pin.ToolTip);
+            };
+            Topmost = AppSetting.Get("Topmost", 0) == 1;
+            showPin();
+            pin.Click += (s, e) => { Topmost = !Topmost; AppSetting.Set("Topmost", Topmost ? 1 : 0); showPin(); };
+            outer.Children.Add(pin);
+
+            Activated += (s, e) => text.Foreground = Ui.Text;
+            Deactivated += (s, e) => text.Foreground = Ui.Muted;
+            // Maximized, the window hangs past the screen edges by its resize border; keep the page inside.
+            EventHandler fit = (s, e) =>
+            {
+                Thickness edge = SystemParameters.WindowResizeBorderThickness;
+                outer.Margin = WindowState == WindowState.Maximized ? new Thickness(edge.Left, 0, edge.Right, edge.Bottom) : new Thickness(0);
+            };
+            StateChanged += fit;
+            SourceInitialized += fit; // the saved placement may open it maximized
+            return outer;
         }
 
         private Grid BuildSidebar(out Border pill)
@@ -436,8 +507,8 @@ namespace VietDang.VTool
             menuLayer.Children.Add(pill);
 
             var stack = new StackPanel();
-            string[] titles = { "AutoClick", "AutoPasteValue", "Add-in Office", "Tải Drive", "Chụp màn hình", "Cài đặt" };
-            string[] glyphs = { Glyph.Mouse, Glyph.Paste, Glyph.Puzzle, Glyph.Download, "", Glyph.Settings };
+            string[] titles = { "AutoClick", "AutoPasteValue", "Add-in Office", "Tải Drive", "Chụp màn hình", "In hàng loạt", "Chuyển PDF", "Cài đặt" };
+            string[] glyphs = { Glyph.Mouse, Glyph.Paste, Glyph.Puzzle, Glyph.Download, "", Glyph.Print, "", Glyph.Settings };
 
             for (int i = 0; i < titles.Length; i++)
             {
@@ -455,6 +526,12 @@ namespace VietDang.VTool
                 if (i == DrivePageIndex)
                 {
                     var logo = Ui.MakeDriveLogo(18);
+                    logo.Margin = new Thickness(0, 0, 12, 0);
+                    rowStack.Children.Add(logo);
+                }
+                else if (i == PdfPageIndex)
+                {
+                    var logo = Ui.MakePdfLogo(20);
                     logo.Margin = new Thickness(0, 0, 12, 0);
                     rowStack.Children.Add(logo);
                 }
@@ -718,6 +795,8 @@ namespace VietDang.VTool
             _click.Dispose();
             _paste.Dispose();
             _drive.Dispose();
+            _print.Dispose();
+            _pdf.Dispose();
             _capture.Dispose();
             _tray.Visible = false;
             _tray.Dispose();

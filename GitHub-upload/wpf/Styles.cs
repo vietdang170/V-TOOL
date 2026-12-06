@@ -27,7 +27,7 @@ namespace VietDang.VTool.Wpf
         internal const string Sync = "\uE895", Save = "\uE74E", Folder = "\uE8B7", Repeat = "\uE8EE";
         internal const string Puzzle = "\uEA86", Word = "\uE8A5", Excel = "\uE8EF", Download = "\uE896";
         internal const string Heart = "\uEB51", Check = "\uE73E", Search = "\uE721", Close = "\uE711", OpenNew = "\uE8A7";
-        internal const string ChevronDown = "\uE70D", ChevronUp = "\uE70E", ChevronRight = "\uE76C";
+        internal const string ChevronDown = "\uE70D", ChevronUp = "\uE70E", ChevronRight = "\uE76C", Print = "\uE749";
     }
 
     internal static class Ui
@@ -263,10 +263,11 @@ namespace VietDang.VTool.Wpf
             <Setter.Value>
                 <ControlTemplate TargetType='{x:Type CheckBox}'>
                     <StackPanel Orientation='Horizontal' VerticalAlignment='Center' Background='Transparent'>
-                        <Border x:Name='PART_Track' Width='40' Height='22' CornerRadius='11' BorderThickness='1' SnapsToDevicePixels='True'>
+                        <!-- No 1px border of the same colour: border and fill would each anti-alias the curve and leave a dark seam. -->
+                        <Border x:Name='PART_Track' Width='40' Height='22' CornerRadius='11' BorderThickness='0'>
                             <Border.Background><SolidColorBrush Color='#CBD5E1'/></Border.Background>
                             <Border.BorderBrush><SolidColorBrush Color='#CBD5E1'/></Border.BorderBrush>
-                            <Ellipse x:Name='PART_Knob' Width='16' Height='16' Fill='White' HorizontalAlignment='Left' Margin='2,0,0,0'>
+                            <Ellipse x:Name='PART_Knob' Width='16' Height='16' Fill='White' HorizontalAlignment='Left' Margin='3,0,0,0'>
                                 <Ellipse.RenderTransform>
                                     <TranslateTransform x:Name='PART_KnobX' X='0'/>
                                 </Ellipse.RenderTransform>
@@ -305,9 +306,13 @@ namespace VietDang.VTool.Wpf
         <Setter Property='Template'>
             <Setter.Value>
                 <ControlTemplate TargetType='{x:Type Button}'>
-                    <Border x:Name='Bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
-                            BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='7' Padding='{TemplateBinding Padding}'>
-                        <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                    <!-- The border colour is a solid layer under the fill (Bd only holds it for the triggers):
+                         a separate 1px border and fill each anti-alias their rounded edge and leave a dark, jagged seam. -->
+                    <Border CornerRadius='7' Background='{Binding BorderBrush, ElementName=Bd}'>
+                        <Border x:Name='Bd' Margin='{TemplateBinding BorderThickness}' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
+                                CornerRadius='6' Padding='{TemplateBinding Padding}'>
+                            <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                        </Border>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property='IsMouseOver' Value='True'>
@@ -336,9 +341,11 @@ namespace VietDang.VTool.Wpf
         <Setter Property='Template'>
             <Setter.Value>
                 <ControlTemplate TargetType='{x:Type Button}'>
-                    <Border x:Name='Bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
-                            BorderThickness='1' CornerRadius='7' Padding='{TemplateBinding Padding}'>
-                        <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                    <Border CornerRadius='7' Background='{Binding BorderBrush, ElementName=Bd}'>
+                        <Border x:Name='Bd' Margin='{TemplateBinding BorderThickness}' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
+                                CornerRadius='6' Padding='{TemplateBinding Padding}'>
+                            <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                        </Border>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property='IsMouseOver' Value='True'>
@@ -366,9 +373,11 @@ namespace VietDang.VTool.Wpf
         <Setter Property='Template'>
             <Setter.Value>
                 <ControlTemplate TargetType='{x:Type Button}'>
-                    <Border x:Name='Bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
-                            BorderThickness='1' CornerRadius='7' Padding='{TemplateBinding Padding}'>
-                        <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                    <Border CornerRadius='7' Background='{Binding BorderBrush, ElementName=Bd}'>
+                        <Border x:Name='Bd' Margin='{TemplateBinding BorderThickness}' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
+                                CornerRadius='6' Padding='{TemplateBinding Padding}'>
+                            <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                        </Border>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property='IsMouseOver' Value='True'>
@@ -397,9 +406,11 @@ namespace VietDang.VTool.Wpf
         <Setter Property='Template'>
             <Setter.Value>
                 <ControlTemplate TargetType='{x:Type Button}'>
-                    <Border x:Name='Bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
-                            BorderThickness='1' CornerRadius='7' Padding='{TemplateBinding Padding}'>
-                        <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                    <Border CornerRadius='7' Background='{Binding BorderBrush, ElementName=Bd}'>
+                        <Border x:Name='Bd' Margin='{TemplateBinding BorderThickness}' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
+                                CornerRadius='6' Padding='{TemplateBinding Padding}'>
+                            <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                        </Border>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property='IsMouseOver' Value='True'>
@@ -427,9 +438,11 @@ namespace VietDang.VTool.Wpf
         <Setter Property='Template'>
             <Setter.Value>
                 <ControlTemplate TargetType='{x:Type Button}'>
-                    <Border x:Name='Bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
-                            BorderThickness='1' CornerRadius='7' Padding='{TemplateBinding Padding}'>
-                        <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                    <Border CornerRadius='7' Background='{Binding BorderBrush, ElementName=Bd}'>
+                        <Border x:Name='Bd' Margin='{TemplateBinding BorderThickness}' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}'
+                                CornerRadius='6' Padding='{TemplateBinding Padding}'>
+                            <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                        </Border>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property='IsMouseOver' Value='True'>
@@ -664,8 +677,29 @@ namespace VietDang.VTool.Wpf
                 m => m.Groups[1].Value + "='" + key(m.Groups[1].Value, m.Groups[2].Value) + "'");
         }
 
+        private static readonly Geometry PrinterShape = FreezeGeometry(
+            "M4.5,5.5 V1.5 H11.5 V5.5 M4.5,11.5 H2.5 A1,1 0 0 1 1.5,10.5 V6.5 A1,1 0 0 1 2.5,5.5 H13.5 A1,1 0 0 1 14.5,6.5 V10.5 A1,1 0 0 1 13.5,11.5 H11.5 M4.5,9.5 H11.5 V14.5 H4.5 Z");
+        private static Geometry FreezeGeometry(string data) { Geometry g = Geometry.Parse(data); g.Freeze(); return g; }
+
+        // The font's printer glyph turns ragged at small sizes, so it is drawn as lines instead.
+        // A TextBlock still, so its Foreground recolours it like any other icon.
+        internal static TextBlock PrinterIcon(double size, Brush foreground = null)
+        {
+            // Small sizes stay on the drawing's own 16px grid: scaling it down to 13-15px blurs every line.
+            double box = Math.Max(16, size);
+            var lines = new System.Windows.Shapes.Path { Data = PrinterShape, StrokeThickness = box > 16 ? 1.3 : 1, StrokeLineJoin = PenLineJoin.Round };
+            var canvas = new Canvas { Width = 16, Height = 16 };
+            canvas.Children.Add(lines);
+            var icon = new TextBlock { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, LineHeight = box };
+            if (foreground != null) icon.Foreground = foreground;
+            lines.SetBinding(System.Windows.Shapes.Shape.StrokeProperty, new System.Windows.Data.Binding("Foreground") { Source = icon });
+            icon.Inlines.Add(new System.Windows.Documents.InlineUIContainer(new Viewbox { Width = box, Height = box, Child = canvas }) { BaselineAlignment = BaselineAlignment.Center });
+            return icon;
+        }
+
         internal static TextBlock Icon(string glyph, double size = 14, Brush foreground = null)
         {
+            if (glyph == Glyph.Print) return PrinterIcon(size, foreground ?? Body);
             return new TextBlock
             {
                 Text = glyph,
@@ -691,6 +725,7 @@ namespace VietDang.VTool.Wpf
 
         internal static void SetButtonContent(Button btn, string text, string glyph, UIElement customIcon = null)
         {
+            if (customIcon == null && glyph == Glyph.Print) customIcon = PrinterIcon(13); // takes the button's text colour
             if (customIcon == null && string.IsNullOrEmpty(glyph))
             {
                 btn.Content = text;
@@ -745,6 +780,117 @@ namespace VietDang.VTool.Wpf
                 Effect = CardShadow,
                 Child = content
             };
+        }
+
+        // The search field of the Drive tree and the print list: icon, hint, X to clear, blue outline while typing.
+        internal static Border MakeSearchBox(string hint, out TextBox box)
+        {
+            var input = new TextBox { BorderThickness = new Thickness(0), Background = Brushes.Transparent, FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center };
+            var hintText = new TextBlock { Text = hint, Foreground = Faint, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+            var clear = new Button { Style = (Style)Resources["GhostIconButton"], Content = Icon(Glyph.Close, 10, Muted), Width = 24, Height = 24, ToolTip = "Xóa từ khóa", Visibility = Visibility.Collapsed };
+            var frame = new Border { Background = Subtle, BorderBrush = Border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Height = 34, Padding = new Thickness(8, 0, 4, 0) };
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var icon = Icon(Glyph.Search, 12, Muted);
+            Grid.SetColumn(hintText, 1); Grid.SetColumn(input, 1); Grid.SetColumn(clear, 2);
+            grid.Children.Add(icon); grid.Children.Add(hintText); grid.Children.Add(input); grid.Children.Add(clear);
+            frame.Child = grid;
+            input.TextChanged += (s, e) =>
+            {
+                hintText.Visibility = input.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                clear.Visibility = input.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            };
+            input.KeyDown += (s, e) => { if (e.Key == Key.Escape && input.Text.Length > 0) { input.Clear(); e.Handled = true; } };
+            clear.Click += (s, e) => { input.Clear(); input.Focus(); };
+            input.GotKeyboardFocus += (s, e) => { frame.BorderBrush = Blue; frame.Background = Surface; };
+            input.LostKeyboardFocus += (s, e) => { frame.BorderBrush = Border; frame.Background = Subtle; };
+            box = input;
+            return frame;
+        }
+
+        // Lower case without Vietnamese accents, one char per char so positions match the original text.
+        internal static string Fold(string text)
+        {
+            var chars = new char[text.Length];
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = char.ToLowerInvariant(text[i]);
+                chars[i] = c == 'đ' ? 'd' : c.ToString().Normalize(System.Text.NormalizationForm.FormD)[0];
+            }
+            return new string(chars);
+        }
+
+        // Where query is in text, ignoring case and accents ("tai lieu" finds "Tài liệu"); -1 if not there.
+        internal static int FindFolded(string text, string query)
+        {
+            return query.Length == 0 ? -1 : Fold(text).IndexOf(Fold(query), StringComparison.Ordinal);
+        }
+
+        // Text with the found part marked, as in the Drive tree.
+        internal static void ShowMatch(TextBlock block, string text, string query)
+        {
+            int at = FindFolded(text, query);
+            block.Inlines.Clear();
+            if (at < 0) { block.Text = text; return; }
+            if (at > 0) block.Inlines.Add(new System.Windows.Documents.Run(text.Substring(0, at)));
+            block.Inlines.Add(new System.Windows.Documents.Run(text.Substring(at, query.Length)) { Background = BlueTint, FontWeight = FontWeights.SemiBold, Foreground = Navy });
+            if (at + query.Length < text.Length) block.Inlines.Add(new System.Windows.Documents.Run(text.Substring(at + query.Length)));
+        }
+
+        // Wheel scrolling that glides by pixels to where the wheel points, instead of jumping by whole rows.
+        internal static void SmoothScroll(Control list)
+        {
+            ScrollViewer.SetCanContentScroll(list, true); // keeps virtualization; ScrollUnit.Pixel makes the offsets pixels
+            VirtualizingPanel.SetScrollUnit(list, ScrollUnit.Pixel);
+            ScrollViewer viewer = null;
+            double target = 0;
+            bool running = false;
+            TimeSpan last = TimeSpan.Zero;
+            EventHandler step = null;
+            step = (s, e) =>
+            {
+                TimeSpan now = ((RenderingEventArgs)e).RenderingTime;
+                double seconds = last == TimeSpan.Zero ? 1 / 60.0 : Math.Min(0.05, (now - last).TotalSeconds);
+                last = now;
+                if (seconds <= 0) return; // the same frame reported twice
+                double gap = target - viewer.VerticalOffset;
+                if (Math.Abs(gap) < 0.5)
+                {
+                    viewer.ScrollToVerticalOffset(target);
+                    CompositionTarget.Rendering -= step;
+                    running = false;
+                    return;
+                }
+                viewer.ScrollToVerticalOffset(viewer.VerticalOffset + gap * (1 - Math.Exp(-seconds * 16))); // same speed at any refresh rate
+            };
+            list.PreviewMouseWheel += (s, e) =>
+            {
+                if (viewer == null) viewer = FindScrollViewer(list);
+                if (viewer == null || viewer.ScrollableHeight <= 0) return;
+                e.Handled = true;
+                double from = running ? target : viewer.VerticalOffset;
+                target = Math.Max(0, Math.Min(viewer.ScrollableHeight, from - e.Delta / 120.0 * SystemParameters.WheelScrollLines * 32));
+                if (running) return;
+                running = true;
+                last = TimeSpan.Zero;
+                CompositionTarget.Rendering += step;
+            };
+            // Grabbing the scroll bar or the list stops the glide, so it never fights the user.
+            list.PreviewMouseDown += (s, e) => { if (running) { CompositionTarget.Rendering -= step; running = false; } };
+            list.Unloaded += (s, e) => { if (running) { CompositionTarget.Rendering -= step; running = false; } };
+        }
+
+        private static ScrollViewer FindScrollViewer(DependencyObject parent)
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+                var viewer = child as ScrollViewer ?? FindScrollViewer(child);
+                if (viewer != null) return viewer;
+            }
+            return null;
         }
 
         internal static Border MakeTitledCard(string glyph, string title, UIElement body, UIElement badge = null, UIElement headerRight = null, ImageSource titleImage = null, Thickness? bodyPadding = null, Thickness? margin = null)
@@ -941,6 +1087,35 @@ namespace VietDang.VTool.Wpf
             poly("8.5,2.5 12,8.6 4.7,21.3 1.2,15.2", Color.FromRgb(15, 157, 88));
             poly("8.2,15.2 22.8,15.2 19.3,21.3 4.7,21.3", Color.FromRgb(66, 133, 244));
             return new Viewbox { Width = size, Height = size, Child = canvas, Stretch = Stretch.Uniform };
+        }
+
+        // The PDF file picture the user supplied (pdf-file-type.svg, 400 × 400), one path per SVG path so none cuts a hole in another.
+        private static readonly Geometry[] PdfShape = Array.ConvertAll(new[]
+        {
+            "M325,105H250a5,5,0,0,1-5-5V25a5,5,0,0,1,10,0V95h70a5,5,0,0,1,0,10Z",
+            "M325,154.83a5,5,0,0,1-5-5V102.07L247.93,30H100A20,20,0,0,0,80,50v98.17a5,5,0,0,1-10,0V50a30,30,0,0,1,30-30H250a5,5,0,0,1,3.54,1.46l75,75A5,5,0,0,1,330,100v49.83A5,5,0,0,1,325,154.83Z",
+            "M300,380H100a30,30,0,0,1-30-30V275a5,5,0,0,1,10,0v75a20,20,0,0,0,20,20H300a20,20,0,0,0,20-20V275a5,5,0,0,1,10,0v75A30,30,0,0,1,300,380Z",
+            "M275,280H125a5,5,0,0,1,0-10H275a5,5,0,0,1,0,10Z",
+            "M200,330H125a5,5,0,0,1,0-10h75a5,5,0,0,1,0,10Z",
+            "M325,280H75a30,30,0,0,1-30-30V173.17a30,30,0,0,1,30-30h.2l250,1.66a30.09,30.09,0,0,1,29.81,30V250A30,30,0,0,1,325,280ZM75,153.17a20,20,0,0,0-20,20V250a20,20,0,0,0,20,20H325a20,20,0,0,0,20-20V174.83a20.06,20.06,0,0,0-19.88-20l-250-1.66Z",
+            "M145,236h-9.61V182.68h21.84q9.34,0,13.85,4.71a16.37,16.37,0,0,1-.37,22.95,17.49,17.49,0,0,1-12.38,4.53H145Zm0-29.37h11.37q4.45,0,6.8-2.19a7.58,7.58,0,0,0,2.34-5.82,8,8,0,0,0-2.17-5.62q-2.17-2.34-7.83-2.34H145Z",
+            "M183,236V182.68H202.7q10.9,0,17.5,7.71t6.6,19q0,11.33-6.8,18.95T200.55,236Zm9.88-7.85h8a14.36,14.36,0,0,0,10.94-4.84q4.49-4.84,4.49-14.41a21.91,21.91,0,0,0-3.93-13.22,12.22,12.22,0,0,0-10.37-5.41h-9.14Z",
+            "M245.59,236H235.7V182.68h33.71v8.24H245.59v14.57h18.75v8H245.59Z"
+        }, d => FreezeGeometry("F1 " + d)); // F1 = nonzero, as SVG fills by default
+        private static readonly SolidColorBrush PdfRed = FreezeBrush(Color.FromRgb(0xFF, 0x40, 0x2F));
+        private static SolidColorBrush FreezeBrush(Color color) { var brush = new SolidColorBrush(color); brush.Freeze(); return brush; }
+
+        // Red as drawn; followText paints it in the text colour of the button it sits in instead.
+        internal static Viewbox MakePdfLogo(double size, bool followText = false)
+        {
+            var canvas = new Canvas { Width = 400, Height = 400 };
+            foreach (Geometry shape in PdfShape)
+            {
+                var path = new System.Windows.Shapes.Path { Data = shape, Fill = PdfRed };
+                if (followText) path.SetBinding(Shape.FillProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Control), 1) });
+                canvas.Children.Add(path);
+            }
+            return new Viewbox { Width = size, Height = size, Child = canvas, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center };
         }
 
         private static BitmapImage _officeImage;
@@ -1406,7 +1581,7 @@ namespace VietDang.VTool.Wpf
             Child = grid;
         }
 
-        private static RepeatButton MakeSpinButton(string glyph, CornerRadius radius)
+        internal static RepeatButton MakeSpinButton(string glyph, CornerRadius radius)
         {
             var btn = new RepeatButton
             {

@@ -27,6 +27,8 @@ $sources = @(
     (Join-Path $wpf 'AutoPastePage.cs'),
     (Join-Path $wpf 'AddinPage.cs'),
     (Join-Path $wpf 'DrivePage.cs'),
+    (Join-Path $wpf 'PrintPage.cs'),
+    (Join-Path $wpf 'PdfPage.cs'),
     (Join-Path $wpf 'SettingsPage.cs'),
     (Join-Path $wpf 'CapturePage.cs'),
     (Join-Path $wpf 'CaptureOverlay.cs'),
@@ -43,6 +45,8 @@ $sources = @(
     (Join-Path $core 'OfficeAddins.cs'),
     (Join-Path $core 'DriveDownload.cs'),
     (Join-Path $core 'FolderPicker.cs'),
+    (Join-Path $core 'BatchPrint.cs'),
+    (Join-Path $core 'PdfMaker.cs'),
     $versionSource
 )
 

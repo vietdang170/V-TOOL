@@ -73,12 +73,13 @@ namespace VietDang.VTool.Wpf
                 "Kéo chuột chọn vùng, nháy đúp để lấy cả màn hình; kéo ô vuông ở cạnh để chỉnh, chuột phải để chọn lại.",
                 "Vẽ bút, đường thẳng, mũi tên, khung, bút dạ quang, chữ, làm mờ; tẩy và hoàn tác (Ctrl+Z).",
                 "Chọn màu, độ dày 1–80 px và bo góc ảnh ngay trên thanh công cụ.",
-                "Enter hoặc Ctrl+C để copy; Ctrl+S để lưu; Esc để thoát."
+                "Ctrl+C để copy; Ctrl+S để lưu; Esc để thoát."
             }));
             actions.Children.Add(Section("Ghi hình", new[]
             {
                 "Ghi MP4 mượt 30 khung/giây bằng card đồ họa, chọn vùng hoặc cả màn hình.",
                 "Bật/tắt con trỏ chuột, micro, âm thanh hệ thống và chọn thiết bị ngay trên thanh dưới vùng chọn.",
+                "Đang ghi vẫn vẽ được lên video: bút, mũi tên, khung, chữ, đánh số, emoji, làm mờ. Esc hoặc chuột phải để thôi vẽ.",
                 "Bấm Dừng hoặc phím tắt để kết thúc; file tự hiện trong thư mục lưu."
             }));
             var actionCard = Ui.MakeTitledCard("\uE722", "Chụp và ghi hình", actions, null, null, null, new Thickness(16, 14, 16, 14));
@@ -277,7 +278,7 @@ namespace VietDang.VTool.Wpf
                         Cursor = _options.Cursor, Mic = _options.Mic, Speaker = _options.Speaker, MicId = _options.MicId, SpeakerId = _options.SpeakerId
                     });
                     _recorder.Finished += () => Dispatcher.BeginInvoke(new Action(() => RecordingFinished(hide)));
-                    _frame = new RecordFrame(_recorder.Area, () => { if (_recorder != null) _recorder.Stop(); }, TogglePause);
+                    _frame = new RecordFrame(_recorder.Area, () => { if (_recorder != null) _recorder.Stop(); }, TogglePause, D.Color.FromArgb(_penColor), _penSize);
                     _recorder.Start();
                     _clock.Start();
                     UpdateRecordingUi();
@@ -394,7 +395,14 @@ namespace VietDang.VTool.Wpf
             bool tooShort = _recorder.Frames == 0;
             _recorder = null;
             _clock.Stop();
-            if (_frame != null) { _frame.Close(); _frame = null; }
+            if (_frame != null)
+            {
+                _penColor = _frame.Drawing.PenColor.ToArgb(); // colour and size picked while recording carry over
+                _penSize = _frame.Drawing.PenSize;
+                SaveSettings();
+                _frame.Close();
+                _frame = null;
+            }
             UpdateRecordingUi();
             if (showWindow && !_disposed) _owner.Show();
             if (error != null)
@@ -647,8 +655,9 @@ namespace VietDang.VTool.Wpf
         [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
         private readonly ToolForm _border;
         private readonly RecordBar _bar;
+        internal readonly CaptureOverlay Drawing; // the pen, arrows, text… toolbar for drawing on the recording
 
-        internal RecordFrame(D.Rectangle area, Action stop, Action pauseOrResume)
+        internal RecordFrame(D.Rectangle area, Action stop, Action pauseOrResume, D.Color pen, int penSize)
         {
             D.Rectangle outer = D.Rectangle.Inflate(area, 3, 3);
             _border = new ToolForm { BackColor = D.Color.FromArgb(229, 57, 53), Bounds = outer };
@@ -669,6 +678,8 @@ namespace VietDang.VTool.Wpf
                 form.Show();
                 SetWindowDisplayAffinity(form.Handle, 0x11); // WDA_EXCLUDEFROMCAPTURE
             }
+            Drawing = new CaptureOverlay(false, area) { PenColor = pen, PenSize = penSize };
+            Drawing.Show();
         }
 
         internal void SetTime(string elapsed, bool paused)
@@ -678,7 +689,7 @@ namespace VietDang.VTool.Wpf
             _border.BackColor = paused ? D.Color.FromArgb(251, 140, 0) : D.Color.FromArgb(229, 57, 53);
         }
 
-        internal void Close() { _border.Close(); _bar.Close(); }
+        internal void Close() { Drawing.Close(); _border.Close(); _bar.Close(); }
 
         private class ToolForm : WF.Form
         {
