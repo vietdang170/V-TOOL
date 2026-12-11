@@ -29,9 +29,9 @@ namespace VietDang.VTool.Wpf
         private readonly TextBlock _emptyStepsText = new TextBlock();
         private readonly Border _countPill, _readyPill, _keysPill;
 
-        private readonly RadioButton _byCount = new RadioButton { GroupName = "RepeatModeGroup", Visibility = Visibility.Collapsed };
-        private readonly RadioButton _byTime = new RadioButton { GroupName = "RepeatModeGroup", Visibility = Visibility.Collapsed };
-        private readonly RadioButton _untilStopped = new RadioButton { GroupName = "RepeatModeGroup", Visibility = Visibility.Collapsed };
+        private readonly RadioButton _byCount = new RadioButton { GroupName = "RepeatModeGroup" };
+        private readonly RadioButton _byTime = new RadioButton { GroupName = "RepeatModeGroup" };
+        private readonly RadioButton _untilStopped = new RadioButton { GroupName = "RepeatModeGroup" };
         private readonly RepeatCard[] _repeatCards = new RepeatCard[3];
         private readonly TranslateTransform _ringY = new TranslateTransform(0, 0);
         private readonly FluentSpinner _countBox = new FluentSpinner(94, 28) { Minimum = 1, Maximum = 1000000, Value = 1 };
@@ -204,10 +204,6 @@ namespace VietDang.VTool.Wpf
             }
             repeatHost.Children.Add(repeatStack);
 
-            // Hidden logical RadioButtons to preserve group semantics.
-            repeatHost.Children.Add(_byCount);
-            repeatHost.Children.Add(_byTime);
-            repeatHost.Children.Add(_untilStopped);
 
             var outerHalo = new Border
             {
@@ -431,8 +427,8 @@ namespace VietDang.VTool.Wpf
             Grid.SetColumn(stt, 0);
             g.Children.Add(stt);
 
-            var tx = new TextBlock { Text = step.X.ToString(CultureInfo.InvariantCulture), FontFamily = Ui.Mono, Foreground = Ui.Blue, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(8, 0, 8, 0) };
-            var ty = new TextBlock { Text = step.Y.ToString(CultureInfo.InvariantCulture), FontFamily = Ui.Mono, Foreground = Ui.Blue, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(8, 0, 8, 0) };
+            var tx = new TextBlock { Text = step.X.ToString(CultureInfo.InvariantCulture), FontFamily = Ui.Mono, Foreground = Ui.Navy, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(8, 0, 8, 0) };
+            var ty = new TextBlock { Text = step.Y.ToString(CultureInfo.InvariantCulture), FontFamily = Ui.Mono, Foreground = Ui.Navy, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(8, 0, 8, 0) };
             Grid.SetColumn(tx, 1); Grid.SetColumn(ty, 2);
             g.Children.Add(tx); g.Children.Add(ty);
 
@@ -471,6 +467,7 @@ namespace VietDang.VTool.Wpf
 
         private void SyncRepeatCards(int selectedIndex, bool animate)
         {
+            animate = animate && Ui.Motion;
             for (int i = 0; i < _repeatCards.Length; i++)
                 _repeatCards[i].SetSelected(i == selectedIndex, animate);
 
@@ -536,7 +533,13 @@ namespace VietDang.VTool.Wpf
                 var dock = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
                 DockPanel.SetDock(right, Dock.Right);
                 dock.Children.Add(right);
-                dock.Children.Add(left);
+                // The circle and label are the radio button itself, so Tab and Space reach it.
+                radio.Template = DayNightSwitch.PlainTemplate();
+                radio.FocusVisualStyle = (Style)Ui.Resources["FocusRing"];
+                radio.VerticalAlignment = VerticalAlignment.Center;
+                radio.Content = left;
+                System.Windows.Automation.AutomationProperties.SetName(radio, text);
+                dock.Children.Add(radio);
 
                 Root = new Border
                 {
@@ -561,7 +564,7 @@ namespace VietDang.VTool.Wpf
 
                 Root.PreviewMouseLeftButtonDown += (s, e) =>
                 {
-                    if (isInteractiveChild(e.OriginalSource)) return;
+                    if (!Ui.Motion || isInteractiveChild(e.OriginalSource)) return;
                     var shrink = new DoubleAnimation(0.982, TimeSpan.FromMilliseconds(90));
                     _pressScale.BeginAnimation(ScaleTransform.ScaleXProperty, shrink);
                     _pressScale.BeginAnimation(ScaleTransform.ScaleYProperty, shrink);

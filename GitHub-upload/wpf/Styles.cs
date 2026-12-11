@@ -27,7 +27,7 @@ namespace VietDang.VTool.Wpf
         internal const string Sync = "\uE895", Save = "\uE74E", Folder = "\uE8B7", Repeat = "\uE8EE";
         internal const string Puzzle = "\uEA86", Word = "\uE8A5", Excel = "\uE8EF", Download = "\uE896";
         internal const string Heart = "\uEB51", Check = "\uE73E", Search = "\uE721", Close = "\uE711", OpenNew = "\uE8A7";
-        internal const string ChevronDown = "\uE70D", ChevronUp = "\uE70E", ChevronRight = "\uE76C", Print = "\uE749";
+        internal const string ChevronDown = "\uE70D", ChevronUp = "\uE70E", ChevronRight = "\uE76C", Print = "\uE749", Gauge = "\uEC4A";
     }
 
     internal static class Ui
@@ -48,8 +48,10 @@ namespace VietDang.VTool.Wpf
         internal static readonly SolidColorBrush Divider = Tone("Divider", 0xEEF2F6, 0x1F2029);
         internal static readonly SolidColorBrush Text = Tone("Text", 0x0F172A, 0xF4F0E8);
         internal static readonly SolidColorBrush Body = Tone("Body", 0x334155, 0xC9C6CF);
-        internal static readonly SolidColorBrush Muted = Tone("Muted", 0x64748B, 0x9A97A2);
+        internal static readonly SolidColorBrush Muted = Tone("Muted", 0x5A6A80, 0x9A97A2);
         internal static readonly SolidColorBrush Faint = Tone("Faint", 0x94A3B8, 0x6B6977);
+
+        internal static readonly SolidColorBrush ToggleOff = Tone("ToggleOff", 0x8391A7, 0x6E6F82);
 
         internal static readonly SolidColorBrush Blue = Tone("Blue", 0x2563EB, 0x5B9BFF);
         internal static readonly SolidColorBrush BlueDark = Tone("BlueDark", 0x1D4ED8, 0x3B82F6);
@@ -60,11 +62,11 @@ namespace VietDang.VTool.Wpf
 
         internal static readonly SolidColorBrush Green = Tone("Green", 0x15803D, 0x4ADE80);
         internal static readonly SolidColorBrush GreenDark = Tone("GreenDark", 0x166534, 0x22C55E);
-        internal static readonly SolidColorBrush GreenBright = Tone("GreenBright", 0x16A34A, 0x4ADE80);
+        internal static readonly SolidColorBrush GreenBright = Tone("GreenBright", 0x15803D, 0x4ADE80);
         internal static readonly SolidColorBrush GreenSoft = Tone("GreenSoft", 0xF0FDF4, 0x12291E);
         internal static readonly SolidColorBrush GreenLine = Tone("GreenLine", 0xBBF7D0, 0x1F5133);
 
-        internal static readonly SolidColorBrush Red = Tone("Red", 0xDC2626, 0xFF7D8C);
+        internal static readonly SolidColorBrush Red = Tone("Red", 0xC81E1E, 0xFF7D8C);
         internal static readonly SolidColorBrush RedSoft = Tone("RedSoft", 0xFEF2F2, 0x2E1519);
         internal static readonly SolidColorBrush RedLine = Tone("RedLine", 0xFECACA, 0x5A2730);
 
@@ -86,6 +88,7 @@ namespace VietDang.VTool.Wpf
         }
 
         internal static bool Dark { get; private set; }
+        internal static bool Motion { get { return SystemParameters.ClientAreaAnimation; } } // off when Windows "Animation effects" is off
         internal static event Action ThemeChanged;   // for colours drawn in code, such as animated toggles
 
         private static Color Rgb(int rgb) { return Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb); }
@@ -163,6 +166,58 @@ namespace VietDang.VTool.Wpf
             const string xaml = @"
 <ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
                     xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
+
+    <!-- Keyboard focus: WPF's own dotted black line cannot be seen on the dark theme -->
+    <Style x:Key='FocusRing' TargetType='{x:Type Control}'>
+        <Setter Property='Template'>
+            <Setter.Value>
+                <ControlTemplate TargetType='{x:Type Control}'>
+                    <Border Margin='-4' CornerRadius='11' BorderThickness='2' BorderBrush='{DynamicResource Ui.Blue}'/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Tick box: the Windows one stays white on the dark theme -->
+    <Style TargetType='{x:Type CheckBox}'>
+        <Setter Property='FocusVisualStyle' Value='{StaticResource FocusRing}'/>
+        <Setter Property='Foreground' Value='#334155'/>
+        <Setter Property='Template'>
+            <Setter.Value>
+                <ControlTemplate TargetType='{x:Type CheckBox}'>
+                    <StackPanel Orientation='Horizontal' Background='Transparent'>
+                        <Border x:Name='Box' Width='16' Height='16' CornerRadius='4' BorderThickness='1' Background='#FFFFFF' BorderBrush='#64748B' VerticalAlignment='Center'>
+                            <Path x:Name='Mark' Data='M 3,7 L 6,10 L 11,4' Stroke='White' StrokeThickness='1.8' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' Visibility='Collapsed'/>
+                        </Border>
+                        <ContentPresenter x:Name='Label' Margin='7,0,0,0' VerticalAlignment='Center' RecognizesAccessKey='False'/>
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property='Content' Value='{x:Null}'>
+                            <Setter TargetName='Label' Property='Visibility' Value='Collapsed'/>
+                            <Setter Property='AutomationProperties.Name' Value='{Binding ToolTip, RelativeSource={RelativeSource Self}}'/>
+                        </Trigger>
+                        <Trigger Property='IsMouseOver' Value='True'>
+                            <Setter TargetName='Box' Property='BorderBrush' Value='#2563EB'/>
+                        </Trigger>
+                        <Trigger Property='IsChecked' Value='True'>
+                            <Setter TargetName='Box' Property='Background' Value='#2563EB'/>
+                            <Setter TargetName='Box' Property='BorderBrush' Value='#2563EB'/>
+                            <Setter TargetName='Mark' Property='Visibility' Value='Visible'/>
+                        </Trigger>
+                        <Trigger Property='IsChecked' Value='{x:Null}'>
+                            <Setter TargetName='Box' Property='Background' Value='#2563EB'/>
+                            <Setter TargetName='Box' Property='BorderBrush' Value='#2563EB'/>
+                            <Setter TargetName='Mark' Property='Visibility' Value='Visible'/>
+                            <Setter TargetName='Mark' Property='Data' Value='M 3.5,7 L 10.5,7'/>
+                        </Trigger>
+                        <Trigger Property='IsEnabled' Value='False'>
+                            <Setter Property='Opacity' Value='0.5'/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
     <!-- Thin Windows 11 Fluent ScrollBar -->
     <Style TargetType='{x:Type ScrollBar}'>
@@ -254,6 +309,7 @@ namespace VietDang.VTool.Wpf
 
     <!-- GPU-Animated ToggleSwitch (snaps on initial load, GPU-animates on click via FluentToggle) -->
     <Style x:Key='ToggleSwitch' TargetType='{x:Type CheckBox}'>
+        <Setter Property='FocusVisualStyle' Value='{StaticResource FocusRing}'/>
         <Setter Property='Cursor' Value='Hand'/>
         <Setter Property='VerticalAlignment' Value='Center'/>
         <Setter Property='FontFamily' Value='Segoe UI'/>
@@ -293,6 +349,7 @@ namespace VietDang.VTool.Wpf
 
     <!-- Reusable Fluent Buttons -->
     <Style x:Key='SecondaryButton' TargetType='{x:Type Button}'>
+        <Setter Property='FocusVisualStyle' Value='{StaticResource FocusRing}'/>
         <Setter Property='Background' Value='#FFFFFF'/>
         <Setter Property='Foreground' Value='#334155'/>
         <Setter Property='BorderBrush' Value='#E2E8F0'/>
@@ -401,7 +458,7 @@ namespace VietDang.VTool.Wpf
 
     <Style x:Key='DangerButton' TargetType='{x:Type Button}' BasedOn='{StaticResource SecondaryButton}'>
         <Setter Property='Background' Value='#FFFFFF'/>
-        <Setter Property='Foreground' Value='#DC2626'/>
+        <Setter Property='Foreground' Value='#C81E1E'/>
         <Setter Property='BorderBrush' Value='#FECACA'/>
         <Setter Property='Template'>
             <Setter.Value>
@@ -464,7 +521,10 @@ namespace VietDang.VTool.Wpf
         </Setter>
     </Style>
 
+    <!-- Always an icon alone, so screen readers get its tooltip as the name -->
     <Style x:Key='GhostIconButton' TargetType='{x:Type Button}'>
+        <Setter Property='FocusVisualStyle' Value='{StaticResource FocusRing}'/>
+        <Setter Property='AutomationProperties.Name' Value='{Binding ToolTip, RelativeSource={RelativeSource Self}}'/>
         <Setter Property='Background' Value='Transparent'/>
         <Setter Property='Foreground' Value='#64748B'/>
         <Setter Property='BorderThickness' Value='0'/>
@@ -531,6 +591,7 @@ namespace VietDang.VTool.Wpf
 
     <!-- Fluent ComboBox -->
     <Style x:Key='FluentComboBox' TargetType='{x:Type ComboBox}'>
+        <Setter Property='FocusVisualStyle' Value='{StaticResource FocusRing}'/>
         <Setter Property='Background' Value='#FFFFFF'/>
         <Setter Property='Foreground' Value='#0F172A'/>
         <Setter Property='BorderBrush' Value='#CBD5E1'/>
@@ -646,12 +707,12 @@ namespace VietDang.VTool.Wpf
         private static readonly string[] XamlDark =
         {
             "Bg.CBD5E1=3D3E4A", "Bg.94A3B8=55566A", "Bg.64748B=6E6F82", "Bg.FFFFFF=1A1B25", "Bg.F8FAFC=22232E", "Bg.F1F5F9=2A2B37",
-            "Bg.2563EB=2F6FE4", "Bg.1D4ED8=3B7BEE", "Bg.1E40AF=2560D0", "Bg.15803D=15803D", "Bg.166534=188A43", "Bg.14532D=136F35",
+            "Bg.2563EB=2F6FE4", "Bg.1D4ED8=2A67DB", "Bg.1E40AF=2560D0", "Bg.15803D=15803D", "Bg.166534=12743A", "Bg.14532D=136F35",
             "Bg.FEF2F2=3A1C22", "Bg.FEE2E2=4A2129", "Bg.DC2626=DC2626", "Bg.B91C1C=C92222", "Bg.991B1B=B91C1C",
             "Bg.EEF2F6=262733", "Bg.EFF6FF=1B2740", "Bg.DBEAFE=213A68",
-            "Bd.E2E8F0=2E2F3A", "Bd.CBD5E1=3D3E4A", "Bd.94A3B8=5C5D6B", "Bd.2563EB=2F6FE4", "Bd.1D4ED8=3B7BEE", "Bd.15803D=15803D",
-            "Bd.166534=188A43", "Bd.FECACA=5A2730", "Bd.FCA5A5=7A3340", "Bd.DC2626=DC2626", "Bd.B91C1C=C92222",
-            "Fg.334155=C9C6CF", "Fg.94A3B8=6B6977", "Fg.DC2626=FF7D8C", "Fg.64748B=9A97A2", "Fg.0F172A=F4F0E8", "Fg.1E40AF=A8C8FF"
+            "Bd.E2E8F0=2E2F3A", "Bd.CBD5E1=3D3E4A", "Bd.94A3B8=5C5D6B", "Bd.64748B=9A97A2", "Bd.2563EB=2F6FE4", "Bd.1D4ED8=2A67DB", "Bd.15803D=15803D",
+            "Bd.166534=12743A", "Bd.FECACA=5A2730", "Bd.FCA5A5=7A3340", "Bd.DC2626=DC2626", "Bd.B91C1C=C92222",
+            "Fg.334155=C9C6CF", "Fg.94A3B8=6B6977", "Fg.C81E1E=FF7D8C", "Fg.64748B=9A97A2", "Fg.0F172A=F4F0E8", "Fg.1E40AF=A8C8FF"
         };
 
         // Turns each '#RRGGBB' brush in the XAML into a DynamicResource of a light/dark tone.
@@ -735,6 +796,7 @@ namespace VietDang.VTool.Wpf
             {
                 btn.Padding = new Thickness(0);
                 btn.Width = btn.Height + 2;
+                btn.SetBinding(System.Windows.Automation.AutomationProperties.NameProperty, new System.Windows.Data.Binding("ToolTip") { Source = btn });
                 btn.Content = customIcon ?? (UIElement)new TextBlock
                 {
                     Text = glyph,
@@ -786,7 +848,7 @@ namespace VietDang.VTool.Wpf
         internal static Border MakeSearchBox(string hint, out TextBox box)
         {
             var input = new TextBox { BorderThickness = new Thickness(0), Background = Brushes.Transparent, FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center };
-            var hintText = new TextBlock { Text = hint, Foreground = Faint, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+            var hintText = new TextBlock { Text = hint, Foreground = Muted, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
             var clear = new Button { Style = (Style)Resources["GhostIconButton"], Content = Icon(Glyph.Close, 10, Muted), Width = 24, Height = 24, ToolTip = "Xóa từ khóa", Visibility = Visibility.Collapsed };
             var frame = new Border { Background = Subtle, BorderBrush = Border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Height = 34, Padding = new Thickness(8, 0, 4, 0) };
             var grid = new Grid();
@@ -867,6 +929,7 @@ namespace VietDang.VTool.Wpf
             };
             list.PreviewMouseWheel += (s, e) =>
             {
+                if (!Motion) return; // the list's own scrolling, without the glide
                 if (viewer == null) viewer = FindScrollViewer(list);
                 if (viewer == null || viewer.ScrollableHeight <= 0) return;
                 e.Handled = true;
@@ -1276,18 +1339,24 @@ namespace VietDang.VTool.Wpf
                     }
                     g.DrawImage(src, new System.Drawing.Rectangle(0, 0, size, size), 0, 0, src.Width, src.Height, System.Drawing.GraphicsUnit.Pixel, attrs);
                 }
-                IntPtr hIcon = IntPtr.Zero;
-                using (var ms = new MemoryStream())
-                {
-                    bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
-                    byte[] png = ms.ToArray();
-                    hIcon = CreateIconFromResourceEx(png, (uint)png.Length, true, 0x00030000, size, size, 0);
-                }
-                if (hIcon == IntPtr.Zero) hIcon = bmp.GetHicon();
-                var icon = (System.Drawing.Icon)System.Drawing.Icon.FromHandle(hIcon).Clone();
-                DestroyIcon(hIcon);
-                return icon;
+                return ToIcon(bmp);
             }
+        }
+
+        // A square bitmap as an icon that keeps its soft (alpha) edges.
+        internal static System.Drawing.Icon ToIcon(System.Drawing.Bitmap bmp)
+        {
+            IntPtr hIcon = IntPtr.Zero;
+            using (var ms = new MemoryStream())
+            {
+                bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                byte[] png = ms.ToArray();
+                hIcon = CreateIconFromResourceEx(png, (uint)png.Length, true, 0x00030000, bmp.Width, bmp.Width, 0);
+            }
+            if (hIcon == IntPtr.Zero) hIcon = bmp.GetHicon();
+            var icon = (System.Drawing.Icon)System.Drawing.Icon.FromHandle(hIcon).Clone();
+            DestroyIcon(hIcon);
+            return icon;
         }
 
         // Vector mouse icon that highlights either the left or right mouse button.
@@ -1826,7 +1895,8 @@ namespace VietDang.VTool.Wpf
                 FontWeight = FontWeights.SemiBold,
                 Foreground = isDanger ? Brushes.White : InkDark,
                 Cursor = Cursors.Hand,
-                RenderTransformOrigin = new Point(0.5, 0.5)
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                FocusVisualStyle = (Style)Ui.Resources["FocusRing"]
             };
 
             var tpl = new ControlTemplate(typeof(Button));
@@ -1856,11 +1926,11 @@ namespace VietDang.VTool.Wpf
         {
             var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.32 };
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var dur = TimeSpan.FromMilliseconds(360);
+            var dur = TimeSpan.FromMilliseconds(Ui.Motion ? 360 : 0);
             _cardY.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, dur) { EasingFunction = spring });
             _cardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.92, 1.0, dur) { EasingFunction = spring });
             _cardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.92, 1.0, dur) { EasingFunction = spring });
-            _card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+            _card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(Ui.Motion ? 220 : 0)) { EasingFunction = ease });
             _cancelBtn.Focus();
         }
 
@@ -1870,6 +1940,7 @@ namespace VietDang.VTool.Wpf
             _busy = true;
             _cancelBtn.IsHitTestVisible = false;
             _deleteBtn.IsHitTestVisible = false;
+            if (!Ui.Motion) { CloseWithFade(true, true); return; }
             _cancelBtn.BeginAnimation(OpacityProperty, new DoubleAnimation(0.42, TimeSpan.FromMilliseconds(180)));
 
             // 1. Lid opens (-38 deg), holds while document drops, snaps shut (+7 deg), settles (0 deg).
@@ -1931,7 +2002,7 @@ namespace VietDang.VTool.Wpf
             if (_busy && !fromDelete) return;
             _busy = true;
             var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
-            var dur = TimeSpan.FromMilliseconds(200);
+            var dur = TimeSpan.FromMilliseconds(Ui.Motion ? 200 : 0);
             var fade = new DoubleAnimation(0, dur) { EasingFunction = ease };
             fade.Completed += (s, e) => { DialogResult = result; };
             _cardY.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, dur) { EasingFunction = ease });
@@ -1944,7 +2015,7 @@ namespace VietDang.VTool.Wpf
     internal sealed class FluentToggle : CheckBox
     {
         private static readonly Color OnColor = Color.FromRgb(22, 163, 74);
-        private static Color OffColor { get { return Ui.Strong.Color; } }
+        private static Color OffColor { get { return Ui.ToggleOff.Color; } }
         private Border _track;
         private TranslateTransform _knobX;
 
@@ -1963,8 +2034,8 @@ namespace VietDang.VTool.Wpf
             UpdateVisual(false);
         }
 
-        protected override void OnChecked(RoutedEventArgs e) { base.OnChecked(e); UpdateVisual(IsLoaded); }
-        protected override void OnUnchecked(RoutedEventArgs e) { base.OnUnchecked(e); UpdateVisual(IsLoaded); }
+        protected override void OnChecked(RoutedEventArgs e) { base.OnChecked(e); UpdateVisual(IsLoaded && Ui.Motion); }
+        protected override void OnUnchecked(RoutedEventArgs e) { base.OnUnchecked(e); UpdateVisual(IsLoaded && Ui.Motion); }
 
         private void UpdateVisual(bool animate)
         {

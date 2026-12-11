@@ -263,7 +263,7 @@ namespace VietDang.VTool
 
     internal sealed class MainWindow : Window
     {
-        internal const int ClickPage = 0, PastePage = 1, AddinPageIndex = 2, DrivePageIndex = 3, CapturePageIndex = 4, PrintPageIndex = 5, PdfPageIndex = 6, SettingsPageIndex = 7;
+        internal const int ClickPage = 0, PastePage = 1, AddinPageIndex = 2, DrivePageIndex = 3, CapturePageIndex = 4, PrintPageIndex = 5, PdfPageIndex = 6, UtilityPageIndex = 7, SettingsPageIndex = 8;
 
         private readonly AutoClickPage _click;
         private readonly AutoPastePage _paste;
@@ -272,13 +272,15 @@ namespace VietDang.VTool
         private readonly DrivePage _drive;
         private readonly PrintPage _print;
         private readonly PdfPage _pdf;
+        private readonly UtilityPage _utility;
         private readonly SettingsPage _settings;
         private readonly UIElement[] _pages;
 
         private readonly Border _pillIndicator;
         private readonly TranslateTransform _pillTransform = new TranslateTransform(0, 0);
-        private readonly TextBlock[] _navIcons = new TextBlock[8];
-        private readonly TextBlock[] _navLabels = new TextBlock[8];
+        private readonly TextBlock[] _navIcons = new TextBlock[9];
+        private readonly TextBlock[] _navLabels = new TextBlock[9];
+        private readonly RadioButton[] _navRows = new RadioButton[9];
         private readonly ContentControl _pageHost = new ContentControl { Focusable = false };
         private readonly TranslateTransform _pageTransform = new TranslateTransform(0, 0);
 
@@ -309,7 +311,7 @@ namespace VietDang.VTool
             Width = 1100;
             Height = 680;
             MinWidth = 780;
-            MinHeight = 480;
+            MinHeight = 560; // the nine menu rows and the footer
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             UseLayoutRounding = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
@@ -327,7 +329,6 @@ namespace VietDang.VTool
             _pdf = new PdfPage(this);
             _settings = new SettingsPage(this, SetStartupFromSettings, () => _clickRunning || _drive.Busy || _print.Busy || _pdf.Busy);
 
-            _pages = new UIElement[] { _click, _paste, _addins, _drive, _capture, _print, _pdf, _settings };
 
             // Root layout: Floating sidebar on left + GPU-animated page host on right.
             var root = new Grid { Background = Ui.WindowBg };
@@ -366,6 +367,9 @@ namespace VietDang.VTool
                     Dispatcher.BeginInvoke(new Action(_paste.ToggleState));
                 Dispatcher.BeginInvoke(new Action(() => ShowPage(_selected < 0 ? 0 : _selected)));
             };
+
+            _utility = new UtilityPage();
+            _pages = new UIElement[] { _click, _paste, _addins, _drive, _capture, _print, _pdf, _utility, _settings };
 
             // Wire module events.
             _paste.ShowRequested += () => ShowPage(PastePage);
@@ -408,6 +412,7 @@ namespace VietDang.VTool
             // Start background services immediately (works even if started minimized in tray).
             _paste.StartBackgroundService();
             _click.InitializeServices();
+            _utility.Start();
             Updates.CleanUp();
             if (startMinimized) Dispatcher.BeginInvoke(new Action(ReportStarted));
 
@@ -507,8 +512,8 @@ namespace VietDang.VTool
             menuLayer.Children.Add(pill);
 
             var stack = new StackPanel();
-            string[] titles = { "AutoClick", "AutoPasteValue", "Add-in Office", "Tải Drive", "Chụp màn hình", "In hàng loạt", "Chuyển PDF", "Cài đặt" };
-            string[] glyphs = { Glyph.Mouse, Glyph.Paste, Glyph.Puzzle, Glyph.Download, "", Glyph.Print, "", Glyph.Settings };
+            string[] titles = { "AutoClick", "AutoPasteValue", "Add-in Office", "Tải Drive", "Chụp màn hình", "In hàng loạt", "Chuyển PDF", "Tiện ích", "Cài đặt" };
+            string[] glyphs = { Glyph.Mouse, Glyph.Paste, Glyph.Puzzle, Glyph.Download, "", Glyph.Print, "", Glyph.Gauge, Glyph.Settings };
 
             for (int i = 0; i < titles.Length; i++)
             {
@@ -565,9 +570,13 @@ namespace VietDang.VTool
 
                 row.MouseEnter += (s, e) => { if (_selected != idx) row.Background = Ui.Subtle; };
                 row.MouseLeave += (s, e) => { row.Background = System.Windows.Media.Brushes.Transparent; };
-                row.MouseLeftButtonDown += (s, e) => SelectPage(idx, true);
 
-                stack.Children.Add(row);
+                // A radio button, so the menu works from the keyboard (Tab, arrows, Space) and screen readers tell the open page.
+                var nav = new RadioButton { Template = DayNightSwitch.PlainTemplate(), ClickMode = ClickMode.Press, FocusVisualStyle = (Style)Ui.Resources["FocusRing"], Content = row };
+                System.Windows.Automation.AutomationProperties.SetName(nav, titles[i]);
+                nav.Checked += (s, e) => SelectPage(idx, true);
+                _navRows[i] = nav;
+                stack.Children.Add(nav);
             }
 
             menuLayer.Children.Add(stack);
@@ -597,7 +606,9 @@ namespace VietDang.VTool
 
             int previous = _selected;
             _selected = index;
+            _navRows[index].IsChecked = true;
             AppSetting.Set("LastPage", index);
+            animate = animate && Ui.Motion;
 
             if (index == AddinPageIndex) _addins.RefreshState();
             if (index == SettingsPageIndex) _settings.RefreshStartupNote();
@@ -644,6 +655,8 @@ namespace VietDang.VTool
             }
             else
             {
+                _pageTransform.BeginAnimation(TranslateTransform.YProperty, null);
+                _pageHost.BeginAnimation(OpacityProperty, null);
                 _pageTransform.Y = 0;
                 _pageHost.Opacity = 1;
             }
@@ -797,6 +810,7 @@ namespace VietDang.VTool
             _drive.Dispose();
             _print.Dispose();
             _pdf.Dispose();
+            _utility.Dispose();
             _capture.Dispose();
             _tray.Visible = false;
             _tray.Dispose();

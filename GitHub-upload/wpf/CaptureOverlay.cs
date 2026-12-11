@@ -139,6 +139,7 @@ namespace VietDang.VTool.Wpf
             _iconFont = IconFont();
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) _ui = Math.Max(1f, g.DpiX / 96f);
             _labelFont = new Font("Segoe UI", 13f * _ui, FontStyle.Bold, GraphicsUnit.Pixel);
+            _sizeIcon = IconFont(12f * _ui);
             _barFont = new Font("Segoe UI", 13f, FontStyle.Bold, GraphicsUnit.Pixel);
 
             FormBorderStyle = FormBorderStyle.None;
@@ -377,7 +378,7 @@ namespace VietDang.VTool.Wpf
         {
             if (disposing)
             {
-                _screen.Dispose(); _dimmed.Dispose(); _iconFont.Dispose(); _labelFont.Dispose(); _barFont.Dispose(); if (_sizeIcon != null) _sizeIcon.Dispose();
+                _screen.Dispose(); _dimmed.Dispose(); _iconFont.Dispose(); _labelFont.Dispose(); _barFont.Dispose(); _sizeIcon.Dispose();
                 if (_ocrTimer != null) _ocrTimer.Dispose();
                 if (_ink != null) _ink.Dispose();
                 if (_surface != null) { _surface.Dispose(); _inkSurface.Dispose(); }
@@ -457,7 +458,7 @@ namespace VietDang.VTool.Wpf
             int dx = e.X - _down.X, dy = e.Y - _down.Y;
             switch (_drag)
             {
-                case Drag.New: Change(Normalize(_down, e.Location)); return;
+                case Drag.New: Change(Normalize(_down, e.Location)); MoveLens(e.Location); return;
                 case Drag.Move:
                     var moved = new Rectangle(_dragSel.X + dx, _dragSel.Y + dy, _dragSel.Width, _dragSel.Height);
                     moved.X = Math.Max(0, Math.Min(ClientSize.Width - moved.Width, moved.X));
@@ -471,6 +472,8 @@ namespace VietDang.VTool.Wpf
                     if ((_edges & EdgeT) != 0) t += dy;
                     if ((_edges & EdgeB) != 0) b += dy;
                     Change(Rectangle.FromLTRB(Math.Min(l, r), Math.Min(t, b), Math.Max(l, r), Math.Max(t, b)));
+                    // On the edge being moved, not the pointer: an edge can be grabbed a few pixels off.
+                    MoveLens(new Point((_edges & EdgeL) != 0 ? l : (_edges & EdgeR) != 0 ? r : e.X, (_edges & EdgeT) != 0 ? t : (_edges & EdgeB) != 0 ? b : e.Y));
                     return;
                 case Drag.Slider: Slide(_sliding, e.X); return;
                 case Drag.Emoji: DragEmoji(e.Location); return;
@@ -489,7 +492,7 @@ namespace VietDang.VTool.Wpf
                     InvalidateSelection();
                     return;
             }
-            if (!_adjusting) return;
+            if (!_adjusting) { MoveLens(e.Location); return; }
             ToolButton hover = null;
             foreach (ToolButton b in _buttons) if (b.Bounds.Contains(e.Location)) hover = b;
             if (hover != _hover)
@@ -517,6 +520,8 @@ namespace VietDang.VTool.Wpf
             else if (drag == Drag.Move || drag == Drag.Resize)
             {
                 if (_sel.Width < 5 || _sel.Height < 5) Change(_dragSel);
+                Invalidate(_lens);
+                _lens = Rectangle.Empty;
             }
             else if (drag == Drag.Place)
             {
@@ -578,6 +583,7 @@ namespace VietDang.VTool.Wpf
         private void StartAdjusting()
         {
             _adjusting = true;
+            _lens = Rectangle.Empty;
             LayoutToolbar();
             Invalidate();
         }
@@ -838,7 +844,7 @@ namespace VietDang.VTool.Wpf
         private TextBox _sizeBox;
 
         private string SizeText() { return _sel.Width + " × " + _sel.Height; }
-        private Font _sizeIcon; // the pencil after the size, from the same icon font as the toolbar
+        private readonly Font _sizeIcon; // the pencil after the size, from the same icon font as the toolbar
 
         private Rectangle SizeLabel()
         {
@@ -854,7 +860,6 @@ namespace VietDang.VTool.Wpf
             using (var back = new SolidBrush(Color.FromArgb(220, 30, 30, 34))) g.FillRectangle(back, r);
             if (!_adjusting) { DrawText(g, SizeText(), _labelFont, r, true); return; }
             DrawText(g, SizeText(), _labelFont, new Rectangle(r.X, r.Y, r.Width - U(18), r.Height), true);
-            if (_sizeIcon == null) _sizeIcon = IconFont(12f * _ui);
             DrawText(g, "", _sizeIcon, new Rectangle(r.Right - U(22), r.Y, U(18), r.Height), true); // Fluent "Edit"
         }
 
@@ -1171,6 +1176,7 @@ namespace VietDang.VTool.Wpf
                 string hint = (_record ? "Kéo chuột chọn vùng cần ghi hình" : "Kéo chuột chọn vùng cần chụp") + "  ·  Nháy đúp để chọn cả màn hình  ·  Esc để thoát";
                 Size size = TextRenderer.MeasureText(hint, _labelFont);
                 DrawLabel(g, hint, new Point(area.X - _origin.X + (area.Width - size.Width) / 2, area.Y - _origin.Y + 24));
+                DrawLens(g);
                 return;
             }
             Rectangle inner = Rectangle.Intersect(clip, _sel);
@@ -1202,7 +1208,7 @@ namespace VietDang.VTool.Wpf
             using (var border = new Pen(Accent)) g.DrawRectangle(border, _sel.X, _sel.Y, _sel.Width - 1, _sel.Height - 1);
             if (_ocrTimer != null) { DrawReading(g); return; }
             if (_sizeBox == null) DrawSizeLabel(g);
-            if (!_adjusting) return;
+            if (!_adjusting) { DrawLens(g); return; }
             foreach (Point h in new[]
             {
                 new Point(_sel.Left, _sel.Top), new Point(_sel.Left + _sel.Width / 2, _sel.Top), new Point(_sel.Right - 1, _sel.Top),
@@ -1214,6 +1220,73 @@ namespace VietDang.VTool.Wpf
                 using (var edge = new Pen(Accent)) g.DrawRectangle(edge, h.X - 3, h.Y - 3, 6, 6);
             }
             DrawToolbar(g);
+            DrawLens(g);
+        }
+
+        // ---- magnifier ------------------------------------------------------------------------------------
+        // Shown next to the pointer while a region is drawn or resized. Its cross lies on the line between two pixels
+        // where the region's edge falls, so what is in and what is out can be told to the pixel.
+        private const int LensPixels = 20; // screen pixels shown across; even, so the cross falls between two
+        private Rectangle _lens;           // empty = hidden
+        private Point _lensAt;
+
+        // No region chosen yet: Esc can only mean "close" (CapturePage's keyboard hook asks).
+        internal bool Choosing { get { return !_adjusting; } }
+
+        private void MoveLens(Point at)
+        {
+            Rectangle old = _lens, area = MonitorAt(at);
+            int side = LensPixels * U(6);
+            _lens = LensBounds(at, new Size(side, side + U(30)), U(20), area);
+            _lensAt = at;
+            if (!old.IsEmpty && !area.Contains(old)) { Invalidate(); return; } // the hint follows to the other monitor
+            Invalidate(old);
+            Invalidate(_lens);
+        }
+
+        // Below right of the point; on the other side where that would leave the monitor.
+        internal static Rectangle LensBounds(Point at, Size size, int gap, Rectangle area)
+        {
+            return new Rectangle(at.X + gap + size.Width <= area.Right ? at.X + gap : at.X - gap - size.Width,
+                at.Y + gap + size.Height <= area.Bottom ? at.Y + gap : at.Y - gap - size.Height, size.Width, size.Height);
+        }
+
+        private void DrawLens(Graphics g)
+        {
+            if (_lens.IsEmpty) return;
+            int cell = _lens.Width / LensPixels, half = LensPixels / 2;
+            var view = new Rectangle(_lens.X, _lens.Bottom - _lens.Width, _lens.Width, _lens.Width);
+            using (var back = new SolidBrush(BarColor)) g.FillRectangle(back, _lens);
+            DrawText(g, "(" + (_lensAt.X + _origin.X) + ", " + (_lensAt.Y + _origin.Y) + ")", _labelFont, new Rectangle(_lens.X + U(26), _lens.Y, _lens.Width - U(28), view.Y - _lens.Y), true);
+            GraphicsState state = g.Save();
+            // Drawn with lines: the icon font's magnifier breaks up at this size.
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.TranslateTransform(_lens.X + U(6), _lens.Y + U(5));
+            g.ScaleTransform(_ui, _ui);
+            using (var pen = new Pen(Color.White, 2) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                g.DrawEllipse(pen, 1, 1, 14, 14);
+                g.DrawLine(pen, 13.5f, 13.5f, 18.5f, 18.5f);
+            }
+            using (var plus = new Pen(Color.White, 2)) { g.DrawLine(plus, 5, 8, 11, 8); g.DrawLine(plus, 8, 5, 8, 11); }
+            g.Restore(state);
+            state = g.Save();
+            g.SmoothingMode = SmoothingMode.None;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            var from = new Rectangle(_lensAt.X - half, _lensAt.Y - half, LensPixels, LensPixels);
+            Rectangle seen = Rectangle.Intersect(from, ClientRectangle); // nothing to show past the edge of the screen
+            if (!seen.IsEmpty)
+                g.DrawImage(_screen, new Rectangle(view.X + (seen.X - from.X) * cell, view.Y + (seen.Y - from.Y) * cell, seen.Width * cell, seen.Height * cell), seen, GraphicsUnit.Pixel);
+            g.Restore(state);
+            g.SmoothingMode = SmoothingMode.None;
+            using (var line = new Pen(Accent))
+            {
+                g.DrawLine(line, view.X + half * cell, view.Y, view.X + half * cell, view.Bottom - 1);
+                g.DrawLine(line, view.X, view.Y + half * cell, view.Right - 1, view.Y + half * cell);
+                g.DrawRectangle(line, _lens.X, _lens.Y, _lens.Width - 1, _lens.Height - 1);
+            }
         }
 
         // ---- OCR --------------------------------------------------------------------------------------------

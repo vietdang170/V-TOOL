@@ -503,8 +503,9 @@ namespace VietDang.VTool.Wpf
                 DockPanel.SetDock(arrows, Dock.Right);
                 content.Children.Add(arrows);
                 content.Children.Add(title);
-                var cell = new Border { Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = "Bấm để sắp xếp tăng, giảm, rồi về thứ tự của danh sách", Child = content };
-                cell.MouseLeftButtonUp += (s, e) =>
+                var cell = new Button { Template = DayNightSwitch.PlainTemplate(), FocusVisualStyle = (Style)Ui.Resources["FocusRing"], Cursor = Cursors.Hand, ToolTip = "Bấm để sắp xếp tăng, giảm, rồi về thứ tự của danh sách", Content = new Border { Background = Brushes.Transparent, Child = content } };
+                System.Windows.Automation.AutomationProperties.SetName(cell, title.Text);
+                cell.Click += (s, e) =>
                 {
                     if (_sortColumn != sortBy) { _sortColumn = sortBy; _sortDescending = false; }
                     else if (!_sortDescending) _sortDescending = true;
@@ -536,6 +537,7 @@ namespace VietDang.VTool.Wpf
             g.Background = Brushes.Transparent; // the whole row takes a double-click or a drag
             g.Tag = row;
             row.Check.Click += (s, e) => { ShowSelection(row); UpdateSummary(); };
+            System.Windows.Automation.AutomationProperties.SetName(row.Check, System.IO.Path.GetFileName(row.Path));
             Grid.SetColumn(row.Check, 0);
             g.Children.Add(row.Check);
 
@@ -672,7 +674,7 @@ namespace VietDang.VTool.Wpf
             _shift[box] = to;
             var move = box.RenderTransform as TranslateTransform;
             if (move == null || move.IsFrozen) { move = new TranslateTransform(); box.RenderTransform = move; }
-            move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(170)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(Ui.Motion ? 170 : 0)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         }
 
         // Rows put straight to rest before the list is rebuilt in its new order, which shows them where they slid to.

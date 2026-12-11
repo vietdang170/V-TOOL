@@ -203,9 +203,9 @@ namespace VietDang.VTool.Wpf
             return brush;
         }
 
-        private static ControlTemplate PlainTemplate()
+        internal static ControlTemplate PlainTemplate()
         {
-            var template = new ControlTemplate(typeof(ToggleButton));
+            var template = new ControlTemplate(typeof(ButtonBase));
             template.VisualTree = new FrameworkElementFactory(typeof(ContentPresenter));
             return template;
         }

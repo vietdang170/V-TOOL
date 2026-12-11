@@ -42,6 +42,7 @@ namespace VietDang.VTool.Wpf
         private bool _rounded, _picking, _disposed, _loading = true;
         private int _cornerRadius = 16, _penSize = 4, _penColor = unchecked((int)0xFFE53935);
         private ScreenRecorder _recorder;
+        private CaptureOverlay _overlay; // the region picker while it is open
         private RecordFrame _frame;
         private string _recordPath;
 
@@ -186,6 +187,14 @@ namespace VietDang.VTool.Wpf
             {
                 bool down = msg == 0x100 || msg == 0x104, up = msg == 0x101 || msg == 0x105;
                 if (up && vk == _swallowUp) { _swallowUp = 0; return (IntPtr)1; }
+                // Opened by the shortcut, the picker often gets no keyboard focus until it is clicked (Windows keeps it with
+                // the app in front), so Esc is taken here until a region is chosen. Held down, it must not reach that app either.
+                if (down && vk == 0x1B && (_swallowUp == vk || (_overlay != null && _overlay.Choosing)))
+                {
+                    _swallowUp = vk;
+                    Dispatcher.BeginInvoke(new Action(() => { if (_overlay != null && _overlay.Choosing) _overlay.Close(); }));
+                    return (IntPtr)1;
+                }
                 if (down && !Pressed(0x5B) && !Pressed(0x5C))
                 {
                     WF.Keys keys = (WF.Keys)vk;
@@ -231,6 +240,7 @@ namespace VietDang.VTool.Wpf
                 {
                     using (var overlay = new CaptureOverlay(false) { SaveFolder = _folder, Rounded = _rounded, CornerRadius = _cornerRadius, PenColor = D.Color.FromArgb(_penColor), PenSize = _penSize })
                     {
+                        _overlay = overlay;
                         overlay.ShowDialog();
                         // Esc while reading leaves the image to the still-running OCR thread (and then the GC).
                         if (overlay.OcrDone) ShowOcrResult(overlay);
@@ -244,6 +254,7 @@ namespace VietDang.VTool.Wpf
                 catch (Exception ex) { Ui.Alert(_owner, "Không chụp được màn hình:\n" + ex.Message, "Chụp màn hình", "error"); }
                 finally
                 {
+                    _overlay = null;
                     _picking = false;
                     if (hide) _owner.Show();
                 }
@@ -263,8 +274,10 @@ namespace VietDang.VTool.Wpf
                 D.Rectangle area;
                 using (var overlay = new CaptureOverlay(true) { Options = _options })
                 {
+                    _overlay = overlay;
                     try { area = overlay.ShowDialog() == WF.DialogResult.OK ? overlay.Selected : D.Rectangle.Empty; }
                     catch (Exception ex) { area = D.Rectangle.Empty; Ui.Alert(_owner, "Không mở được vùng chọn:\n" + ex.Message, "Ghi hình", "error"); }
+                    _overlay = null;
                 }
                 _picking = false;
                 SaveSettings(); // the bar on the region may have switched cursor / microphone / speaker

@@ -499,7 +499,7 @@ namespace VietDang.VTool.Wpf
             layer.Children.Add(message);
             layer.IsVisibleChanged += (s, e) =>
             {
-                if (!layer.IsVisible) return;
+                if (!layer.IsVisible || !Ui.Motion) return;
                 var pop = new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.4 } };
                 grow.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
                 grow.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
@@ -702,8 +702,9 @@ namespace VietDang.VTool.Wpf
                 DockPanel.SetDock(arrows, Dock.Right);
                 content.Children.Add(arrows);
                 content.Children.Add(title);
-                var cell = new Border { Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = "Bấm để sắp xếp tăng, giảm, rồi bỏ sắp xếp", Child = content };
-                cell.MouseLeftButtonUp += (s, e) =>
+                var cell = new Button { Template = DayNightSwitch.PlainTemplate(), FocusVisualStyle = (Style)Ui.Resources["FocusRing"], Cursor = Cursors.Hand, ToolTip = "Bấm để sắp xếp tăng, giảm, rồi bỏ sắp xếp", Content = new Border { Background = Brushes.Transparent, Child = content } };
+                System.Windows.Automation.AutomationProperties.SetName(cell, title.Text);
+                cell.Click += (s, e) =>
                 {
                     if (_sortColumn != sortBy) { _sortColumn = sortBy; _sortDescending = false; }
                     else if (!_sortDescending) _sortDescending = true;
@@ -881,7 +882,7 @@ namespace VietDang.VTool.Wpf
         // Typing a single number past max() turns it into max; apply runs when the box is left, cleared or stepped.
         private static Border MakeListBox(TextBox box, string unit, string tip, Func<int> max, Action apply)
         {
-            var hint = new TextBlock { Text = "Tất cả", Foreground = Ui.Faint, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), IsHitTestVisible = false };
+            var hint = new TextBlock { Text = "Tất cả", Foreground = Ui.Muted, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), IsHitTestVisible = false };
             var clear = new Button { Style = (Style)Ui.Resources["GhostIconButton"], Content = Ui.Icon(Glyph.Close, 9, Ui.Muted), Width = 20, Height = 20, ToolTip = "Xóa: in tất cả " + unit, Visibility = Visibility.Collapsed, Cursor = Cursors.Hand };
             RepeatButton up = FluentSpinner.MakeSpinButton("", new CornerRadius(0, 5, 0, 0)), down = FluentSpinner.MakeSpinButton("", new CornerRadius(0, 0, 5, 0));
             var grid = new Grid();
@@ -1174,6 +1175,7 @@ namespace VietDang.VTool.Wpf
                 ShowSelection(row);
                 UpdateSummary();
             };
+            System.Windows.Automation.AutomationProperties.SetName(row.Check, System.IO.Path.GetFileName(row.Path));
             Grid.SetColumn(row.Check, 0);
             g.Children.Add(row.Check);
 

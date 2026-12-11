@@ -29,6 +29,9 @@ $sources = @(
     (Join-Path $wpf 'DrivePage.cs'),
     (Join-Path $wpf 'PrintPage.cs'),
     (Join-Path $wpf 'PdfPage.cs'),
+    (Join-Path $wpf 'UtilityPage.cs'),
+    (Join-Path $wpf 'UsageTray.cs'),
+    (Join-Path $wpf 'QrScanner.cs'),
     (Join-Path $wpf 'SettingsPage.cs'),
     (Join-Path $wpf 'CapturePage.cs'),
     (Join-Path $wpf 'CaptureOverlay.cs'),
@@ -47,6 +50,8 @@ $sources = @(
     (Join-Path $core 'FolderPicker.cs'),
     (Join-Path $core 'BatchPrint.cs'),
     (Join-Path $core 'PdfMaker.cs'),
+    (Join-Path $core 'AgentUsage.cs'),
+    (Join-Path $core 'QrReader.cs'),
     $versionSource
 )
 

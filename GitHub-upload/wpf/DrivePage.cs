@@ -107,7 +107,7 @@ namespace VietDang.VTool.Wpf
 
         private readonly Window _owner;
         private readonly TextBox _linkBox = new TextBox { BorderThickness = new Thickness(0), Background = Brushes.Transparent, FontSize = 13.5, VerticalContentAlignment = VerticalAlignment.Center };
-        private readonly TextBlock _linkPlaceholder = new TextBlock { Text = "Dán link tệp hoặc thư mục Google Drive…", Foreground = Ui.Faint, FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        private readonly TextBlock _linkPlaceholder = new TextBlock { Text = "Dán link tệp hoặc thư mục Google Drive…", Foreground = Ui.Muted, FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         private readonly Button _pasteBtn, _clearLinkBtn, _readBtn, _chooseBtn, _openBtn;
         private readonly TextBlock _destText = new TextBlock { Text = SavedFolder == "" ? "Chưa chọn thư mục lưu" : SavedFolder, Foreground = SavedFolder == "" ? Ui.Muted : Ui.Text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
 
@@ -596,6 +596,7 @@ namespace VietDang.VTool.Wpf
             chk.SetBinding(CheckBox.IsCheckedProperty, new System.Windows.Data.Binding("Selected") { Mode = System.Windows.Data.BindingMode.TwoWay });
             chk.Click += (s, e) => { UpdateSelectionSummary(); UpdateActions(); };
             chk.IsEnabled = !Busy;
+            System.Windows.Automation.AutomationProperties.SetName(chk, view.Name);
             Grid.SetColumn(chk, 0);
             g.Children.Add(chk);
 

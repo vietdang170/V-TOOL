@@ -374,8 +374,10 @@ namespace VietDang.VTool.Wpf
             var qrImg = new Image { Source = qrBmp, Stretch = Stretch.Uniform };
             RenderOptions.SetBitmapScalingMode(qrImg, BitmapScalingMode.NearestNeighbor);
             qrFrame.Child = qrImg;
-            qrFrame.MouseLeftButtonDown += (s, e) => { if (onZoom != null) onZoom(); };
-            qrHost.Children.Add(qrFrame);
+            var qrButton = new Button { Template = DayNightSwitch.PlainTemplate(), FocusVisualStyle = (Style)Ui.Resources["FocusRing"], Content = qrFrame };
+            System.Windows.Automation.AutomationProperties.SetName(qrButton, (string)qrFrame.ToolTip);
+            qrButton.Click += (s, e) => { if (onZoom != null) onZoom(); };
+            qrHost.Children.Add(qrButton);
 
             // Clipped scan beam overlay (0% CPU: pure GPU composition).
             var scanClip = new Grid
@@ -478,7 +480,8 @@ namespace VietDang.VTool.Wpf
                 Background = _copyBg,
                 Content = btnContent,
                 RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = _copyScale
+                RenderTransform = _copyScale,
+                FocusVisualStyle = (Style)Ui.Resources["FocusRing"]
             };
             var tpl = new ControlTemplate(typeof(Button));
             var bd = new FrameworkElementFactory(typeof(Border));
@@ -540,6 +543,7 @@ namespace VietDang.VTool.Wpf
 
         private void StartEntrance()
         {
+            if (!Ui.Motion) { _brackets.Opacity = 1; _bracketScale.ScaleX = _bracketScale.ScaleY = 1; return; }
             var spring = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.45 };
             var dur = TimeSpan.FromMilliseconds(560);
             _bracketScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.14, 1.0, dur) { EasingFunction = spring });
