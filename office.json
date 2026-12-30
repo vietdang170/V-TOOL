@@ -1,0 +1,15 @@
+[
+  { "id": "O365HomePremRetail", "group": "Microsoft 365", "name": "Microsoft 365 Personal / Family", "note": "Gói đăng ký cá nhân, gia đình", "channel": "Current", "apps": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Access", "OneDrive"] },
+  { "id": "O365BusinessRetail", "group": "Microsoft 365", "name": "Microsoft 365 Business", "note": "Gói Business Standard, Premium", "channel": "Current", "apps": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Access", "OneDrive"] },
+  { "id": "O365ProPlusRetail", "group": "Microsoft 365", "name": "Microsoft 365 Enterprise", "note": "Gói E3, E5", "channel": "Current", "apps": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Access", "OneDrive"] },
+  { "id": "O365BusinessEEANoTeamsRetail", "group": "Microsoft 365", "name": "Microsoft 365 Business (no Teams)", "note": "Gói Business không kèm Teams", "channel": "Current", "apps": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Access", "OneDrive"] },
+  { "id": "O365ProPlusEEANoTeamsRetail", "group": "Microsoft 365", "name": "Microsoft 365 Enterprise (no Teams)", "note": "Gói Apps for enterprise, E3, E5 không kèm Teams", "channel": "Current", "apps": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Access", "OneDrive"] },
+  { "id": "Home2024Retail", "group": "Office 2024", "name": "Office Home 2024", "note": "Mua một lần, không có Outlook", "channel": "Current", "ends": "2029-10-09", "apps": ["Word", "Excel", "PowerPoint", "OneNote"] },
+  { "id": "HomeBusiness2024Retail", "group": "Office 2024", "name": "Office Home & Business 2024", "note": "Mua một lần, có Outlook", "channel": "Current", "ends": "2029-10-09", "apps": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote"] },
+  { "id": "Professional2024Retail", "group": "Office 2024", "name": "Office Pro 2024", "note": "Mua một lần, có Outlook và Access", "channel": "Current", "apps": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Access"] },
+  { "id": "ProPlus2024Retail", "group": "Office 2024", "name": "Office Pro Plus 2024", "note": "Bản lẻ, có Outlook và Access", "channel": "Current", "apps": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Access"] },
+  { "id": "HomeStudent2021Retail", "group": "Office 2021", "name": "Office Home & Student 2021", "note": "Mua một lần, không có Outlook", "channel": "Current", "ends": "2026-10-13", "apps": ["Word", "Excel", "PowerPoint", "OneNote"] },
+  { "id": "HomeBusiness2021Retail", "group": "Office 2021", "name": "Office Home & Business 2021", "note": "Mua một lần, có Outlook", "channel": "Current", "ends": "2026-10-13", "apps": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote"] },
+  { "id": "Professional2021Retail", "group": "Office 2021", "name": "Office Pro 2021", "note": "Mua một lần, có Outlook và Access", "channel": "Current", "ends": "2026-10-13", "apps": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Access"] },
+  { "id": "ProPlus2021Retail", "group": "Office 2021", "name": "Office Pro Plus 2021", "note": "Bản lẻ, có Outlook và Access", "channel": "Current", "ends": "2026-10-13", "apps": ["Word", "Excel", "PowerPoint", "Outlook", "OneNote", "Access"] }
+]
